@@ -16,7 +16,7 @@ const PLUGIN_SOURCE = [
   "const HINT = {{json:hint}};",
   "const BUNDLES = {{json:bundles}};",
   "const LOADER_ID = {{json:loaderId}};",
-  'const REINSTALL_FIX = "run forebay-host install again";',
+  'const REINSTALL_FIX = "run spisor-host install again";',
   "",
   "let started;",
   "",
