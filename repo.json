@@ -1,7 +1,7 @@
 {
   "format": 1,
   "importName": "opencode-loader",
-  "description": "Declares OpenCode to the shared host: the application and its `oc` command.",
+  "description": "Declares OpenCode to spisor-host: the application, its `oc` command and the entry that runs the host in OpenCode's process.",
   "topics": [
     "ai",
     "ai-proxy",
@@ -14,27 +14,90 @@
   ],
   "dependencies": [
     {
-      "id": "github:1443361890",
-      "importName": "host",
-      "commit": "ab55d183d61cfbbc4ff12f02ddd5b4c39b8cf542"
-    },
-    {
-      "id": "github:1427176225",
-      "importName": "model",
-      "commit": "606988fb178b04d3f53835e6d982c09f31081ef1",
-      "path": "siblings/host/siblings/model"
-    },
-    {
       "id": "github:1427561829",
       "importName": "typescript",
-      "commit": "46bf872abbfcfe164294a9b3daa40fa0c26fff77",
-      "path": "siblings/host/siblings/typescript"
+      "commit": "e60adefd969d597dd557f429b01f364847fa9fb7"
+    },
+    {
+      "id": "github:1455223370",
+      "importName": "core",
+      "commit": "15800809b3ee4fdb7aba4d43fe2e6f3015ab26a6",
+      "path": "siblings/typescript/siblings/core"
+    },
+    {
+      "id": "github:1456093642",
+      "importName": "standard",
+      "commit": "c94bdf2b6e8dd1ba4930a584fafb2e14a2c43145",
+      "path": "siblings/typescript/siblings/standard"
+    },
+    {
+      "id": "github:1426141679",
+      "importName": "conformance",
+      "commit": "26f107cb225de17c7f8c87c840e70a6d3a807f56",
+      "path": "siblings/typescript/siblings/conformance"
     },
     {
       "id": "github:1434914426",
       "importName": "library",
-      "commit": "004a16b0e601327732dee63fea8f76fdfcc5d3a9",
-      "path": "siblings/host/siblings/library"
+      "commit": "42d7296ebde2c2f316e5236bfef8e4eb6ac90b6c"
+    },
+    {
+      "id": "github:1455223370",
+      "importName": "core",
+      "commit": "15800809b3ee4fdb7aba4d43fe2e6f3015ab26a6",
+      "path": "siblings/library/siblings/core"
+    },
+    {
+      "id": "github:1456093642",
+      "importName": "standard",
+      "commit": "c94bdf2b6e8dd1ba4930a584fafb2e14a2c43145",
+      "path": "siblings/library/siblings/standard"
+    },
+    {
+      "id": "github:1457141747",
+      "importName": "c",
+      "commit": "f2deb90ac195aeb541a846c3d166e21467081c2c",
+      "path": "siblings/library/siblings/c"
+    },
+    {
+      "id": "github:1472199689",
+      "importName": "naula",
+      "commit": "78e7ba4e19543de2e1b0dfe873e39e0cf9f2da5b",
+      "path": "siblings/library/siblings/naula"
+    },
+    {
+      "id": "github:1434954468",
+      "importName": "forebay-library",
+      "commit": "74d6124f37e3a7100baa55888181e9b88751a7d8"
+    },
+    {
+      "id": "github:1434914426",
+      "importName": "library",
+      "commit": "c58e0c1ed5312cfed887810015056a4970f4932d",
+      "path": "siblings/forebay-library/siblings/library"
+    },
+    {
+      "id": "github:1455223370",
+      "importName": "core",
+      "commit": "fba572ac6fc61ab719dd331a5409796c06ef23b4",
+      "path": "siblings/forebay-library/siblings/core"
+    },
+    {
+      "id": "github:1456093642",
+      "importName": "standard",
+      "commit": "832decb50711a34db9bf0d572f26fc4a52e5046f",
+      "path": "siblings/forebay-library/siblings/standard"
+    },
+    {
+      "id": "github:1457141747",
+      "importName": "c",
+      "commit": "89b98aea33e2704f7f3bcd5def7208d49ac006b9",
+      "path": "siblings/forebay-library/siblings/c"
+    },
+    {
+      "id": "github:1302024860",
+      "importName": "opencode-proxy",
+      "commit": "f267eccd7af80eedb748cc83927cedd1eb976fc8"
     }
   ]
 }

@@ -1,22 +1,16 @@
 {
   "compilerOptions": {
-    "rootDir": "./src",
-    "outDir": "./dist",
     "module": "nodenext",
     "target": "esnext",
-    "sourceMap": true,
-    "declaration": true,
-    "strict": true,
-    "verbatimModuleSyntax": false,
-    "isolatedModules": true,
     "moduleResolution": "nodenext",
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "isolatedModules": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
     "types": ["node"],
     "lib": ["esnext"]
   },
-  "include": ["src/**/*"],
-  "exclude": [
-    "src/**/*.test.ts"
-  ]
+  "include": ["src/**/*", "test/**/*", "scripts/**/*"]
 }

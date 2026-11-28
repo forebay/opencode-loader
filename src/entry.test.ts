@@ -1,18 +1,15 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { siblingRuntime } from "@forebay/host";
-import { openLibrary, parseDeclaration, servicesOf } from "@weivel/typescript/host";
+import { join } from "node:path";
+import { describedLibrary } from "@weivel/typescript/testing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { standard } from "./standard.js";
+import { LIBRARY_BUNDLES, REPOSITORY } from "../scripts/library-build.ts";
 
 const LOADER_ID = "sample-loader";
-const HOST_ROOT = dirname(createRequire(import.meta.url).resolve("@forebay/host/package.json"));
 const PLACE_NAMES = ["state", "cache", "home"] as const;
+const STANDARD = JSON.parse(readFileSync(join(REPOSITORY, "standard.json"), "utf8")) as { application: Record<string, unknown> };
 
 type Places = Record<(typeof PLACE_NAMES)[number], string>;
-type Service = Record<string, (argument: unknown) => { written?: boolean; refused?: string }>;
 
 let base: string;
 let places: Places;
@@ -26,26 +23,35 @@ afterEach(() => {
   rmSync(base, { recursive: true, force: true });
 });
 
-function writtenEntry(): void {
-  const source = siblingRuntime(HOST_ROOT);
-  const declaration = parseDeclaration(readFileSync(source.declarationPath, "utf8"));
-  const library = openLibrary(source.binaryPath, declaration);
-  const service = (id: string) => servicesOf(library, declaration).find((candidate) => candidate.id === id)?.implementation as unknown as Service;
-  const known = { portable: join(base, "portable"), state: places.state, cache: places.cache };
+async function writtenEntry(): Promise<void> {
+  const runtime = describedLibrary(join(LIBRARY_BUNDLES, "runtime"));
   try {
-    (service("hosts").register as (argument: unknown) => unknown)({
-      places: known,
-      identity: { id: LOADER_ID, version: "1.0.0", home: places.home, application: { id: standard.application.id }, requiresCommand: false, commands: [] },
-      provenance: { method: "catalog", version: "1.0.0", location: places.cache, os: "linux", architecture: "x64", installedAt: "2026-11-09T00:00:00.000Z" },
-      environment: { PATH: join(base, "path"), HOME: join(base, "user"), USERPROFILE: join(base, "user") },
+    await runtime.described.get("hosts")!.register_host!({
+      argument: {
+        state: places.state,
+        registration: {
+          id: LOADER_ID,
+          version: "1.0.0",
+          home: places.home,
+          application: { id: STANDARD.application.id },
+          provenance: { method: "catalog", version: "1.0.0", location: places.cache, os: "linux", architecture: "x64", installed_at: "2026-11-09T00:00:00.000Z" },
+          requires_command: 0,
+        },
+        commands: [],
+        environment: [
+          { name: "PATH", value: join(base, "path") },
+          { name: "HOME", value: join(base, "user") },
+          { name: "USERPROFILE", value: join(base, "user") },
+        ],
+      },
     });
-    const answer = (service("install").entry as (argument: unknown) => { written?: boolean })({
-      places: known,
-      loader: { id: LOADER_ID, application: standard.application, home: places.home },
-    });
-    expect(answer.written).toBe(true);
+    const install = runtime.described.get("install")!;
+    const answer = (await install.entry!({
+      argument: { state: places.state, cache: places.cache, loader: LOADER_ID, home: places.home, application: STANDARD.application, language: "typescript" },
+    })) as { written: number };
+    expect(answer.written).toBe(1);
   } finally {
-    library.close();
+    await runtime.close();
   }
 }
 
@@ -76,7 +82,7 @@ function treeOf(root: string, prefix: string, tree: Record<string, string | null
 
 describe("the entry the loader writes", () => {
   it("is exactly these files", async () => {
-    writtenEntry();
+    await writtenEntry();
     const tree: Record<string, string | null> = {};
     if (existsSync(join(places.state, "entries"))) treeOf(join(places.state, "entries"), "<state>/entries", tree);
     treeOf(places.home, "<home>", tree);

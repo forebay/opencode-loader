@@ -1,9 +1,9 @@
 node_modules/
 dist/
 siblings/
+native/
 .idea/
 *.log
-package-lock.json
 .superpowers/
 graphify-out/
 docs/

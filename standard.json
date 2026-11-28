@@ -1,0 +1,41 @@
+{
+  "application": {
+    "id": "opencode",
+    "label": "OpenCode",
+    "binary": "opencode",
+    "home": {
+      "envOverride": "HUB_OPENCODE_DIR",
+      "nativeEnv": "OPENCODE_CONFIG_DIR",
+      "xdgSubdir": "opencode",
+      "candidates": [
+        "~/.config/opencode",
+        "~/.opencode"
+      ]
+    },
+    "packages": {
+      "npm": "opencode-ai"
+    },
+    "entry": {
+      "runsInProcess": true,
+      "directories": [
+        "{{home}}",
+        "{{home}}/plugins"
+      ],
+      "files": [
+        {
+          "path": "{{home}}/plugins/spisor-{{loaderId}}.js",
+          "text": "import { readFileSync } from \"node:fs\";\nimport { join } from \"node:path\";\nimport { pathToFileURL } from \"node:url\";\n\nconst HINT = {{json:hint}};\nconst BUNDLES = {{json:bundles}};\nconst LOADER_ID = {{json:loaderId}};\nconst OPENCODE_PLUGIN = { plugin: \"opencode-proxy\", service: \"opencode-proxy:opencode-plugin\" };\nconst REINSTALL_FIX = \"run spisor-host install again\";\n\nlet started;\n\nfunction readJson(path) {\n  return JSON.parse(readFileSync(path, \"utf8\"));\n}\n\nasync function startedHost() {\n  const hint = readJson(HINT);\n  const runtime = hint.libraries?.runtime?.binary;\n  if (typeof hint.host !== \"string\") throw new Error(`no language host version is hinted in ${HINT}`);\n  if (typeof runtime !== \"string\") throw new Error(`${HINT} names no runtime binary`);\n  const bundle = join(BUNDLES, hint.host);\n  const manifest = readJson(join(bundle, \"host.json\"));\n  if (typeof manifest.inProcessEntry !== \"string\") throw new Error(`${bundle} carries no inProcessEntry in its host.json`);\n  const { startHost } = await import(pathToFileURL(join(bundle, manifest.inProcessEntry)).href);\n  return startHost({ hostLibraryPath: runtime, arguments: [manifest.language, LOADER_ID, \"in-process\"] });\n}\n\nfunction reportRefusal(error) {\n  const detail = error?.detail ?? error?.message ?? String(error);\n  process.stderr.write(`spisor did not start ${LOADER_ID}: ${detail}\\nfix: ${error?.fix ?? REINSTALL_FIX}\\n`);\n}\n\nexport const SpisorHost = async (input) => {\n  started ??= startedHost();\n  try {\n    const plugin = (await started).service(OPENCODE_PLUGIN.plugin, OPENCODE_PLUGIN.service);\n    return plugin === undefined ? {} : await plugin(input);\n  } catch (error) {\n    reportRefusal(error);\n    return {};\n  }\n};\n"
+        }
+      ],
+      "settings": []
+    }
+  },
+  "pathCommands": {
+    "requested": [
+      "oc"
+    ],
+    "minimum": 1
+  },
+  "background": [],
+  "plugins": []
+}

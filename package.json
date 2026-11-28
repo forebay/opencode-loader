@@ -1,9 +1,7 @@
 {
   "name": "opencode-loader",
   "version": "1.13.0",
-  "description": "Loader standard for OpenCode on the shared forebay host: the application and its oc command.",
-  "main": "dist/standard.js",
-  "types": "dist/standard.d.ts",
+  "description": "Loader standard for OpenCode on spisor-host: the application, its oc command and the entry that runs the host inside OpenCode's process.",
   "type": "module",
   "license": "MIT",
   "author": "intisy",
@@ -26,13 +24,14 @@
     "node": ">=24.0.0"
   },
   "scripts": {
-    "build": "tsc && node scripts/bundle-loader.ts",
+    "build": "node scripts/stage-loader.ts",
     "prepublishOnly": "npm run build",
-    "test": "npm run build && vitest run"
+    "test": "node scripts/native.ts && npm run build && tsc --noEmit && vitest run"
   },
   "devDependencies": {
-    "@forebay/host": "file:./siblings/host",
     "@types/node": "^25.9.1",
+    "@weivel/typescript": "file:./siblings/typescript",
+    "bun": "1.4.4",
     "typescript": "^6.0.3",
     "vitest": "^3.2.6"
   }
