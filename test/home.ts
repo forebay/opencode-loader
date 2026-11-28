@@ -2,14 +2,25 @@ import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bundlePlugin } from "@weivel/typescript/bundle";
+import type { BoundDefinition } from "@weivel/typescript/host";
 import { describedLibrary } from "@weivel/typescript/testing";
-import { FOREBAY_LIBRARY, FOREBAY_LIBRARY_BINARIES, LIBRARY_BUNDLES, REPOSITORY, RUNTIME_TESTING, SIBLINGS, sharedLibraryName } from "../scripts/library-build.ts";
+import {
+  FOREBAY_LIBRARY,
+  FOREBAY_LIBRARY_BINARIES,
+  LIBRARY_BUNDLES,
+  LOADER_BUNDLE,
+  REPOSITORY,
+  RUNTIME_TESTING,
+  SIBLINGS,
+  sharedLibraryName,
+} from "../scripts/library-build.ts";
 
 export const LOADER = "opencode-loader";
 export const LANGUAGE = "typescript";
 export const FRONT_DOOR = "opencode-proxy";
 
 const STANDARD = JSON.parse(readFileSync(join(REPOSITORY, "standard.json"), "utf8")) as { application: Record<string, unknown> };
+const APPLICATION_LAYER = 1;
 
 interface PluginManifest {
   id: string;
@@ -53,47 +64,66 @@ async function frontDoorInstall(stage: string): Promise<{ manifest: PluginManife
   return { manifest, entry_source: bundle, settings: {} };
 }
 
-async function laidOut(base: string, stage: string): Promise<LaidOutHome> {
+/** Calls `use` with runtime-testing's service, then unloads it. */
+async function withRuntimeTesting<Answer>(use: (testing: BoundDefinition) => Promise<Answer>): Promise<Answer> {
   const testing = describedLibrary(RUNTIME_TESTING);
-  const runtime = join(LIBRARY_BUNDLES, "runtime");
-  const forebayLibrary = stagedForebayLibrary(stage);
   try {
-    return (await testing.described.get("runtime.testing")!.lay_out_home!({
-      argument: {
-        base,
-        host_id: LOADER,
-        installs: [await frontDoorInstall(stage)],
-        libraries: [
-          { id: "runtime", version: null, directory: runtime, binary: join(runtime, sharedLibraryName("runtime")) },
-          { id: "forebay-library", version: null, ...forebayLibrary },
-        ],
-        holder: 0,
-        layers: [],
-        items: [join(LIBRARY_BUNDLES, "typescript-host")],
-      },
-    })) as LaidOutHome;
+    return await use(testing.described.get("runtime.testing")!);
   } finally {
     await testing.close();
   }
 }
 
-/** Writes the entry standard.json declares through runtime's install.entry, the call an install makes. */
-async function writtenEntry(places: Record<string, string>, opencodeConfig: string): Promise<void> {
+/** Calls `use` with runtime's services, then unloads runtime. */
+async function withRuntime<Answer>(use: (described: ReadonlyMap<string, BoundDefinition>) => Promise<Answer>): Promise<Answer> {
   const runtime = describedLibrary(join(LIBRARY_BUNDLES, "runtime"));
   try {
-    const answer = (await runtime.described.get("install")!.entry!({
-      argument: { state: places.SPISOR_STATE, cache: places.SPISOR_CACHE, loader: LOADER, home: opencodeConfig, application: STANDARD.application, language: LANGUAGE },
-    })) as { written: number };
-    if (answer.written !== 1) throw new Error(`install.entry wrote no entry: ${JSON.stringify(answer)}`);
+    return await use(runtime.described);
   } finally {
     await runtime.close();
   }
 }
 
 /**
- * Lays out a runtime home under the system's temporary folder through runtime-testing: the registered loader, the
- * staged typescript-host installed and hinted with runtime and forebay-library, and opencode-proxy installed and
- * enabled; then writes the loader's entry into the loader's application home as an install would.
+ * Lays the home out with the loader's own bundle as the registered host, so a start reads the standard that requires
+ * the front door, the staged typescript-host, and the front door installed and enabled.
+ */
+async function laidOut(base: string, stage: string): Promise<LaidOutHome> {
+  const runtime = join(LIBRARY_BUNDLES, "runtime");
+  const forebayLibrary = stagedForebayLibrary(stage);
+  const installs = [await frontDoorInstall(stage)];
+  return withRuntimeTesting(
+    async (testing) =>
+      (await testing.lay_out_home!({
+        argument: {
+          base,
+          host_id: LOADER,
+          installs,
+          libraries: [
+            { id: "runtime", version: null, directory: runtime, binary: join(runtime, sharedLibraryName("runtime")) },
+            { id: "forebay-library", version: null, ...forebayLibrary },
+          ],
+          holder: 0,
+          layers: [],
+          items: [join(LIBRARY_BUNDLES, "typescript-host"), LOADER_BUNDLE],
+        },
+      })) as LaidOutHome,
+  );
+}
+
+/** Writes the entry standard.json declares through runtime's install.entry, the call an install makes. */
+function writtenEntry(places: Record<string, string>, opencodeConfig: string): Promise<void> {
+  return withRuntime(async (described) => {
+    const answer = (await described.get("install")!.entry!({
+      argument: { state: places.SPISOR_STATE, cache: places.SPISOR_CACHE, loader: LOADER, home: opencodeConfig, application: STANDARD.application, language: LANGUAGE },
+    })) as { written: number };
+    if (answer.written !== 1) throw new Error(`install.entry wrote no entry: ${JSON.stringify(answer)}`);
+  });
+}
+
+/**
+ * Lays out a runtime home under the system's temporary folder through runtime-testing, then writes the loader's entry
+ * into the loader's application home as an install would.
  */
 export async function homeWithEntry(): Promise<Home> {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "ocl-in-process-")));
@@ -114,8 +144,21 @@ export async function homeWithEntry(): Promise<Home> {
   }
 }
 
-/** The koffi folder of the typescript-host bundle the home installed, the one the in-process entry's bundle loads. */
-export function installedKoffi(home: Home): string {
+/** Writes a setting of the loader's own into its application layer, as a user editing its settings file would. */
+export function setLoaderSetting(home: Home, key: string, value: unknown): Promise<void> {
+  return withRuntime(async (described) => {
+    await described.get("settings")!.set!({ scope: { home: home.opencodeConfig, portable: home.places.SPISOR_HOME }, change: { key, value, layer: APPLICATION_LAYER } });
+  });
+}
+
+/** The installed typescript-host bundle the in-process entry loads: its folder in the home's cache. */
+export function installedLanguageHost(home: Home): string {
   const hint = JSON.parse(readFileSync(join(home.places.SPISOR_CACHE!, "hosts", "typescript-host.json"), "utf8")) as { host: string };
-  return join(home.places.SPISOR_CACHE!, "bundles", "typescript-host", hint.host, "node_modules", "koffi");
+  return join(home.places.SPISOR_CACHE!, "bundles", "typescript-host", hint.host);
+}
+
+/** The real places and secrets file a host given `environment` and no home resolves, as runtime's places answer them. */
+export function realPlaces(environment: NodeJS.ProcessEnv): Promise<string[]> {
+  const variables = Object.entries(environment).flatMap(([name, value]) => (value === undefined ? [] : [{ name, value }]));
+  return withRuntimeTesting(async (testing) => ((await testing.real_places!({ argument: { environment: variables } })) as { paths: string[] }).paths);
 }
