@@ -11,9 +11,10 @@ jobs:
     with:
       toolchains: node cmake
       runners: '["ubuntu-latest","windows-latest","macos-latest"]'
-      node_install: npm ci --prefix siblings/host/siblings/model && npm ci --prefix siblings/host/siblings/typescript && npm ci --prefix siblings/host && npm install
-      node_build: cmake -S siblings/host/siblings/library -B siblings/host/siblings/library/build && cmake --build siblings/host/siblings/library/build --config Release && npm run build --prefix siblings/host/siblings/typescript && npm run build --prefix siblings/host && npm run build
-      node_test: npm test
-      cmake_configure: '-S siblings/host/siblings/library -B siblings/host/siblings/library/build'
-      cmake_build: '--build siblings/host/siblings/library/build --config Release'
+      cmake_version: '4.4.4'
+      cmake_configure: ''
+      cmake_build: ''
       cmake_test: ''
+      node_install: npm ci --prefix siblings/typescript && npm ci
+      node_build: npm run build --prefix siblings/typescript
+      node_test: npm test
