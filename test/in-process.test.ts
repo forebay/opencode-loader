@@ -10,6 +10,9 @@ import { userPathEntriesUnder } from "./user-path.js";
 
 const RUN_TIMEOUT_MILLISECONDS = 120000;
 const START_BOUND_MILLISECONDS = 60000;
+const TELL_BOUND_MILLISECONDS = 3000;
+/** What a driver run costs beside the entry's own waits: starting node, the host and the driver. */
+const RUN_SLACK_MILLISECONDS = 20000;
 const SETUP_TIMEOUT_MILLISECONDS = 300000;
 const DRIVER = "opencode-driver.mts";
 const BUN_SYSTEMS: Readonly<Record<string, string>> = { win32: "windows", darwin: "darwin", linux: "linux" };
@@ -101,11 +104,11 @@ function ran(program: string, programArguments: string[], directory: string, env
 }
 
 /** Loads the written entry under `program` from a project folder in the home, and reads the line the driver printed. */
-async function loaded(program: string, programArguments: string[]): Promise<DriverReport> {
+async function loaded(program: string, programArguments: string[], driverArguments: string[] = []): Promise<DriverReport> {
   const project = join(home.base, "project");
   const environment = isolatedEnvironment();
   for (const folder of [project, environment.TEMP!, environment.APPDATA!, environment.LOCALAPPDATA!]) mkdirSync(folder, { recursive: true });
-  const run = await ran(program, [...programArguments, join(home.base, DRIVER), home.entry], project, environment);
+  const run = await ran(program, [...programArguments, join(home.base, DRIVER), home.entry, ...driverArguments], project, environment);
   const output = `${run.stdout}\n${run.stderr}`;
   if (run.status !== 0) throw new Error(`${program} answered ${run.status}: ${output}`);
   const line = run.stdout.split(/\r?\n/).find((candidate) => candidate.startsWith("{\"hooks\""));
@@ -165,6 +168,18 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
     await setLoaderSetting(home, "plugins.opencode-proxy.enabled", false);
     try {
       expectRefused(await loaded(process.execPath, []), "plugins.opencode-proxy.enabled");
+    } finally {
+      await setLoaderSetting(home, "plugins.opencode-proxy.enabled", true);
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("answers no hooks within the bound it waits on OpenCode, when OpenCode's log and toast never answer", async () => {
+    await setLoaderSetting(home, "plugins.opencode-proxy.enabled", false);
+    try {
+      const startedAt = Date.now();
+      const report = await loaded(process.execPath, [], ["never-answers"]);
+      expect(Date.now() - startedAt).toBeLessThan(TELL_BOUND_MILLISECONDS + RUN_SLACK_MILLISECONDS);
+      expectRefused(report, "plugins.opencode-proxy.enabled");
     } finally {
       await setLoaderSetting(home, "plugins.opencode-proxy.enabled", true);
     }

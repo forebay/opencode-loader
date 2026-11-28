@@ -6,14 +6,18 @@ interface Hooks {
 }
 
 const entry = process.argv[2]!;
+const answersNever = process.argv[3] === "never-answers";
 const told: string[] = [];
-const input = {
-  client: {
-    auth: { set: async () => undefined },
-    app: { log: async (options: { body: { message: string } }) => told.push(`log: ${options.body.message}`) },
-    tui: { showToast: async (options: { body: { message: string } }) => told.push(`toast: ${options.body.message}`) },
-  },
-};
+
+/** Records what reached OpenCode and answers it, or, for a client that never answers, records it and never settles. */
+function teller(channel: string): (options: { body: { message: string } }) => Promise<unknown> {
+  return (options) => {
+    told.push(`${channel}: ${options.body.message}`);
+    return answersNever ? new Promise(() => {}) : Promise.resolve(true);
+  };
+}
+
+const input = { client: { auth: { set: async () => undefined }, app: { log: teller("log") }, tui: { showToast: teller("toast") } } };
 const { SpisorHost } = (await import(pathToFileURL(entry).href)) as { SpisorHost(input: unknown): Promise<Hooks> };
 const hooks = await SpisorHost(input);
 const config: { provider?: Record<string, unknown> } = {};
