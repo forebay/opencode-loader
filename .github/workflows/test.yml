@@ -10,7 +10,7 @@ jobs:
     uses: intisy/workflows/.github/workflows/test.yml@main
     with:
       toolchains: node cmake
-      runners: '["ubuntu-latest","windows-latest","macos-latest"]'
+      runners: '["ubuntu-latest","windows-latest","macos-latest","macos-15-intel"]'
       cmake_version: '4.4.4'
       cmake_configure: ''
       cmake_build: ''
