@@ -8,9 +8,15 @@ on:
       - '!gh-v*'
 permissions:
   contents: write
+  id-token: write
 jobs:
+  test:
+    uses: intisy/workflows/.github/workflows/test.yml@main
+
   promote:
-    uses: intisy/workflows/.github/workflows/merge.yml@main
+    needs: test
+    uses: intisy/workflows/.github/workflows/promote.yml@main
     with:
-      source: ${{ github.sha }}
-      target: development
+      into: development
+    permissions:
+      contents: write
