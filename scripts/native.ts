@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { FOREBAY_LIBRARY, LIBRARY, LIBRARY_BINARIES, RUNTIME_TESTING, SIBLINGS, sharedLibraryName } from "./library-build.ts";
+import { FOREBAY_LIBRARY, LIBRARY, LIBRARY_BINARIES, REPOSITORY, RUNTIME_TESTING, SIBLINGS, sharedLibraryName } from "./library-build.ts";
 
 /** The library's targets the tests run: the host, the stager, the spisor-host, runtime and typescript-host bundles, and runtime-testing. */
 const LIBRARY_TARGETS = ["spisor_host", "stage_bundle", "spisor_host_bundles", "typescript_host_bundle", "runtime_testing"];
@@ -35,6 +35,13 @@ function placedRuntimeTesting(): void {
   copyFileSync(join(LIBRARY, "runtime", "testing", "library.json"), join(RUNTIME_TESTING, "library.json"));
 }
 
+/** Fails unless the install carries one commit of every repository: one library, one forebay-library, one weivel. */
+function requireOneCommitOfEach(): void {
+  requireCheckout(LIBRARY);
+  cmake([`-DREPO=${REPOSITORY}`, "-P", join(LIBRARY, "cmake", "check_install_pins.cmake")]);
+}
+
+requireOneCommitOfEach();
 built(LIBRARY, LIBRARY_TARGETS, [`-DSPISOR_WEIVEL_TYPESCRIPT_DIR=${join(SIBLINGS, "typescript")}`]);
 built(FOREBAY_LIBRARY, ["forebay_library"]);
 placedRuntimeTesting();
