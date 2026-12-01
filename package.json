@@ -29,10 +29,10 @@
     "test": "node scripts/native.ts && npm run build && tsc --noEmit && vitest run"
   },
   "devDependencies": {
-    "@types/node": "^25.9.1",
+    "@types/node": "25.9.12",
     "@weivel/typescript": "file:./siblings/typescript",
     "bun": "1.4.4",
-    "typescript": "^6.0.3",
-    "vitest": "^3.2.6"
+    "typescript": "6.0.3",
+    "vitest": "3.2.7"
   }
 }
