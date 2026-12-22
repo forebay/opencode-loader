@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -19,7 +19,7 @@ import { OWN_ANSWER, OWN_MODEL, ownProvider, type OwnProvider } from "../sibling
 import { leakedFiles, realOpencodeFiles } from "../siblings/opencode-proxy/test/fixtures/real-home.js";
 import { builtCatalog, checkedSpisorHost, spisorHost, type World } from "./catalog-world.js";
 import { endToEndRoot, liesUnderOnWindows } from "./end-to-end-gate.js";
-import { homeWithEntry, LOADER, replacedInProcessEntry, setLoaderSetting, type Home } from "./home.js";
+import { homeWithEntry, liveRuns, LOADER, recordRunHere, replacedInProcessEntry, runRecords, setLoaderSetting, type Home } from "./home.js";
 import { bundledProvider, MODEL_REFERENCE, PROVIDER, providerManifest, SERVED } from "./provider.js";
 import { userPathEntriesUnder } from "./user-path.js";
 
@@ -148,6 +148,23 @@ describe.each(OPENCODE_VERSIONS)("the entry inside OpenCode %s, in a home laid o
     expect(userPathEntriesUnder(home!.base)).toEqual([]);
   }, TEST_TIMEOUT_MILLISECONDS);
 
+  /** A private server is killed with its command, on Windows before it can take its record back. */
+  it("leaves no run that counts as living, and clears the record of a killed one at the next start", async () => {
+    const { opencode, home: laid } = await laidOut();
+    const state = laid.places.SPISOR_STATE!;
+    await opencode(ASKED);
+    const left = runRecords(state);
+
+    const next = await opencode(ASKED);
+
+    expect(next.stdout, next.stderr).toContain(SERVED);
+    expect(runRecords(state).filter((record) => left.includes(record))).toEqual([]);
+    expect(await liveRuns(state)).toEqual([]);
+    expect(runRecords(state)).toEqual([]);
+    await recordRunHere(state);
+    expect(await liveRuns(state)).toHaveLength(1);
+  }, TEST_TIMEOUT_MILLISECONDS);
+
   it("tells the provider of an interrupted request", async () => {
     const record = join(mkdtempSync(join(tmpdir(), "ocl-record-")), "calls.log");
     try {
@@ -226,12 +243,19 @@ describe.runIf(ROOT !== undefined).each(OPENCODE_VERSIONS)("opencode-loader inst
   it("serves a request through the provider it was given, and leaves no OpenCode and no layer running", async () => {
     checkedSpisorHost(world, ["install", "--catalog", catalog, "--plugin", PROVIDER]);
 
-    const run = spisorHost(world, ["launch", LOADER, "--standalone", ...ASKED]);
+    const state = world.environment.SPISOR_STATE!;
+    const launched = async (): Promise<string[]> => {
+      const run = spisorHost(world, ["launch", LOADER, "--standalone", ...ASKED]);
+      expect(run.stdout, run.stderr).toContain(SERVED);
+      expect(run.status).toBe(0);
+      await expectNothingLeft(version, world.base);
+      return runRecords(state);
+    };
 
-    expect(run.stdout, run.stderr).toContain(SERVED);
-    expect(run.status).toBe(0);
-    await expectNothingLeft(version, world.base);
-    const runs = join(world.environment.SPISOR_STATE!, "bundles", "runs", LOADER);
-    await expect.poll(() => (existsSync(runs) ? readdirSync(runs) : []), { timeout: 60000 }).toEqual([]);
+    const left = await launched();
+    const leftByTheNext = await launched();
+
+    expect(leftByTheNext.filter((record) => left.includes(record))).toEqual([]);
+    expect(await liveRuns(state)).toEqual([]);
   }, TEST_TIMEOUT_MILLISECONDS);
 });

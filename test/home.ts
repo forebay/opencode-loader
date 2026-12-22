@@ -1,4 +1,4 @@
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bundlePlugin } from "@weivel/typescript/bundle";
@@ -166,6 +166,24 @@ export function setLoaderSetting(home: Home, key: string, value: unknown): Promi
 export function installedLanguageHost(home: Home): string {
   const hint = JSON.parse(readFileSync(join(home.places.SPISOR_CACHE!, "hosts", "typescript-host.json"), "utf8")) as { host: string };
   return join(home.places.SPISOR_CACHE!, "bundles", "typescript-host", hint.host);
+}
+
+/** The files in `state` that record a run of the loader's host, a killed one's until the next start reads them. */
+export function runRecords(state: string): string[] {
+  const folder = join(state, "bundles", "runs", LOADER);
+  return existsSync(folder) ? readdirSync(folder) : [];
+}
+
+/** The runs in `state` that runtime takes for living, as every start asks, which deletes the records of the others. */
+export function liveRuns(state: string): Promise<unknown[]> {
+  return withRuntime(async (described) => ((await described.get("processes")!.live_runs!({ argument: { state } })) as { runs: unknown[] }).runs);
+}
+
+/** Records a run of the loader's host in this process, which lives. */
+export function recordRunHere(state: string): Promise<void> {
+  return withRuntime(async (described) => {
+    await described.get("processes")!.record_run!({ argument: { state, host_id: LOADER, run: [{ id: LOADER, version: "1.0.0" }] } });
+  });
 }
 
 /** Points the installed typescript-host bundle's in-process entry at a module of `source`, until the answer is called. */
