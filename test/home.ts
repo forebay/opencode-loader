@@ -29,6 +29,13 @@ interface PluginManifest {
   bundle: { entry: string };
 }
 
+/** A plugin a home is laid out with: its plugin.json, its bundle and its settings. */
+export interface Install {
+  manifest: Record<string, unknown>;
+  entry_source: string;
+  settings: Record<string, unknown>;
+}
+
 interface LaidOutHome {
   variables: Array<{ name: string; value: string }>;
   home: string;
@@ -57,11 +64,11 @@ function stagedForebayLibrary(stage: string): { directory: string; binary: strin
 }
 
 /** The front door checked out at siblings/opencode-proxy, its manifest and its entry bundled into `stage`. */
-async function frontDoorInstall(stage: string): Promise<{ manifest: PluginManifest; entry_source: string; settings: Record<string, unknown> }> {
+async function frontDoorInstall(stage: string): Promise<Install> {
   const source = join(SIBLINGS, FRONT_DOOR);
   const manifest = JSON.parse(readFileSync(join(source, "plugin.json"), "utf8")) as PluginManifest;
   const bundle = await bundlePlugin(join(source, manifest.bundle.entry), join(stage, FRONT_DOOR));
-  return { manifest, entry_source: bundle, settings: {} };
+  return { manifest: { ...manifest }, entry_source: bundle, settings: {} };
 }
 
 /** Calls `use` with runtime-testing's service, then unloads it. */
@@ -86,12 +93,12 @@ async function withRuntime<Answer>(use: (described: ReadonlyMap<string, BoundDef
 
 /**
  * Lays the home out with the loader's own bundle as the registered host, so a start reads the standard that requires
- * the front door, the staged typescript-host, and the front door installed and enabled.
+ * the front door, the staged typescript-host, and the front door and `plugins` installed and enabled.
  */
-async function laidOut(base: string, stage: string): Promise<LaidOutHome> {
+async function laidOut(base: string, stage: string, plugins: readonly Install[]): Promise<LaidOutHome> {
   const runtime = join(LIBRARY_BUNDLES, "runtime");
   const forebayLibrary = stagedForebayLibrary(stage);
-  const installs = [await frontDoorInstall(stage)];
+  const installs = [await frontDoorInstall(stage), ...plugins];
   return withRuntimeTesting(
     async (testing) =>
       (await testing.lay_out_home!({
@@ -123,9 +130,10 @@ function writtenEntry(places: Record<string, string>, opencodeConfig: string): P
 
 /**
  * Lays out a runtime home under the system's temporary folder through runtime-testing, then writes the loader's entry
- * into the loader's application home as an install would.
+ * into the loader's application home as an install would. `plugins` bundles the plugins it holds beside the front door
+ * into the folder it is given.
  */
-export async function homeWithEntry(): Promise<Home> {
+export async function homeWithEntry(plugins: (stage: string) => Promise<Install[]> = async () => []): Promise<Home> {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "ocl-in-process-")));
   const remove = (): void => rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
   try {
@@ -133,7 +141,7 @@ export async function homeWithEntry(): Promise<Home> {
     const stage = join(base, "stage");
     mkdirSync(home);
     mkdirSync(stage);
-    const laid = await laidOut(home, stage);
+    const laid = await laidOut(home, stage, await plugins(stage));
     const places = Object.fromEntries(laid.variables.map((variable) => [variable.name, variable.value]));
     await writtenEntry(places, laid.home);
     const entry = join(laid.home, "plugins", `spisor-${LOADER}.js`);
