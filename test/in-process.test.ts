@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { REPOSITORY } from "../scripts/library-build.ts";
 import { changedFiles, filesUnder, leakedFiles, realOpencodeFiles } from "../siblings/opencode-proxy/test/fixtures/real-home.js";
-import { homeWithEntry, installedLanguageHost, keptList as keptListOf, realPlaces, replacedInProcessEntry, setLoaderSetting, shortenedBound, type Home } from "./home.js";
+import { homeWithEntry, installedLanguageHost, realPlaces, replacedInProcessEntry, setLoaderSetting, shortenedBound, type Home } from "./home.js";
 import { bundledProvider, MODEL, PROVIDER, providerManifest, SERVED } from "./provider.js";
 import { userPathEntriesUnder } from "./user-path.js";
 
@@ -121,7 +121,7 @@ async function loaded<Report = FolderReport>(program: string, programArguments: 
   const project = join(home.base, "project");
   const environment = isolatedEnvironment();
   for (const folder of [project, environment.TEMP!, environment.APPDATA!, environment.LOCALAPPDATA!]) mkdirSync(folder, { recursive: true });
-  const run = await ran(program, [...programArguments, join(home.base, DRIVER), home.entry, ...driverArguments], project, environment);
+  const run = await ran(program, [...programArguments, join(home.base, DRIVER), home.entry, storage(), ...driverArguments], project, environment);
   const output = `${run.stdout}\n${run.stderr}`;
   if (run.status !== 0) throw new Error(`${program} answered ${run.status}: ${output}`);
   const line = run.stdout.split(/\r?\n/).find((candidate) => candidate.startsWith("{\"id\""));
@@ -199,12 +199,28 @@ interface TheirsReport {
   listed: string[];
 }
 
-function keptList(): string {
-  return keptListOf(home);
+/** Under which key OpenCode keeps the models last offered for the entry. */
+const KEPT_KEY = "models-last-offered";
+
+function storage(): string {
+  return join(home.base, "opencode-storage.json");
+}
+
+/** The models last offered, as OpenCode keeps them for the entry. */
+function keptText(): string {
+  return JSON.stringify((JSON.parse(readFileSync(storage(), "utf8")) as Record<string, unknown>)[KEPT_KEY]);
+}
+
+function keepText(text: string): void {
+  writeFileSync(storage(), `{${JSON.stringify(KEPT_KEY)}:${text}}`);
+}
+
+function keptNow(): KeptList {
+  return JSON.parse(keptText()) as KeptList;
 }
 
 function keptIds(): string[] {
-  return (JSON.parse(readFileSync(keptList(), "utf8")) as KeptList).models.map(({ id }) => id);
+  return keptNow().models.map(({ id }) => id);
 }
 
 /** Expects a folder whose other prompts were never held up, while a prompt to ours was answered with `refusal`. */
@@ -222,7 +238,7 @@ function expectOthersAtOnce(folder: FolderReport): void {
   for (const { milliseconds } of [folder.own, folder.typo, folder.foreign]) expect(milliseconds).toBeLessThan(AT_ONCE_MILLISECONDS);
 }
 
-beforeEach(() => rmSync(keptList(), { force: true }));
+beforeEach(() => rmSync(storage(), { force: true }));
 
 beforeAll(async () => {
   realBefore = await realOpencodeFiles(REAL_HOME);
@@ -265,7 +281,7 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
   it("keeps of a model nothing but what OpenCode lists of it: no key, no address", async () => {
     await loaded(process.execPath, []);
 
-    const kept = readFileSync(keptList(), "utf8");
+    const kept = keptText();
     expect(Object.keys(JSON.parse(kept) as object).sort()).toEqual(["earlier", "format", "models", "name", "providerID"]);
     expect(kept).not.toMatch(/https?:|sk-ant|apiKey|settings/);
   }, RUN_TIMEOUT_MILLISECONDS);
@@ -273,6 +289,41 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
   it("has OpenCode ask this loader for a prompt that names no model when the one it would pick is this loader's, and only then", async () => {
     const report = await loaded<Record<string, string>>(process.execPath, [], ["unnamed"]);
     expect(report).toMatchObject({ configured: "forebay", lastUsed: "forebay", ownBeforeLastUsed: "own" });
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it.each([
+    ["terminal", { provider: "free", outcome: "sent" }, "sent"],
+    ["app", { provider: PROVIDER_ID, outcome: SERVED }, expect.stringContaining("took free/f by itself while opencode-loader started")],
+  ])("moves a first prompt to the model the user chose when OpenCode's %s took another while the host started", async (program, afterLastUse, unknown) => {
+    const report = await loaded<Record<string, Asked>>(process.execPath, [], ["taken", program]);
+    expect(report.ours).toEqual({ provider: PROVIDER_ID, outcome: SERVED });
+    expect(report.own).toEqual({ provider: "own", outcome: "sent" });
+    expect(report.none).toEqual({ provider: "free", outcome: "sent" });
+    expect(report.lastUsed).toEqual(afterLastUse);
+    expect(report.noneAfterUse).toEqual({ provider: "free", outcome: unknown });
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("refuses a first prompt whose model nobody chose when the host does not come", async () => {
+    const restore = replacedInProcessEntry(home, () => 'export function startHost() {\n  throw new Error("no host today");\n}\n');
+    try {
+      const report = await loaded<Record<string, Asked>>(process.execPath, [], ["taken", "app"]);
+      expect(report.ours).toMatchObject({ provider: PROVIDER_ID, outcome: expect.stringContaining("no host today") as string });
+      expect(report.own).toEqual({ provider: "own", outcome: "sent" });
+      expect(report.none).toMatchObject({ provider: "free", outcome: expect.stringMatching(/took free\/f by itself[^]*no host today/) as string });
+    } finally {
+      restore();
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("takes a prompt sent again for a yes to the model nobody chose only once its refusal can have been read", async () => {
+    const restore = replacedInProcessEntry(home, () => 'export function startHost() {\n  throw new Error("no host today");\n}\n');
+    try {
+      const { outcomes } = await loaded<{ outcomes: string[] }>(process.execPath, [], ["sentAgain", "3500"]);
+      const refusal = expect.stringContaining("by sending the prompt again") as string;
+      expect(outcomes).toEqual([refusal, refusal, "sent"]);
+    } finally {
+      restore();
+    }
   }, RUN_TIMEOUT_MILLISECONDS);
 
   it.each(RUNTIMES)("under %s keeps one host for every project folder and reload, stops it with the last, and starts the next only then", async (_runtime, program, programArguments) => {
@@ -316,8 +367,8 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
 
   it("refuses a kept model once its provider had its time to bring it back, and keeps it no longer", async () => {
     await loaded(process.execPath, []);
-    const kept = JSON.parse(readFileSync(keptList(), "utf8")) as KeptList;
-    writeFileSync(keptList(), JSON.stringify({ ...kept, models: [...kept.models, { ...kept.models[0], id: "claude-gone" }] }));
+    const kept = keptNow();
+    keepText(JSON.stringify({ ...kept, models: [...kept.models, { ...kept.models[0], id: "claude-gone" }] }));
 
     const report = await loaded<{ listedAtOnce: string[]; outcome: string }>(process.execPath, [], ["gone", "claude-gone"]);
 
@@ -328,7 +379,7 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
 
   it.each<[string, (kept: KeptList) => unknown]>([
     ["of another format", (kept) => ({ ...kept, format: 0 })],
-    ["that is no JSON", () => undefined],
+    ["that is no list at all", () => 7],
     ["without a name", ({ name: _name, ...kept }) => kept],
     ["whose earlier providers are no ids", (kept) => ({ ...kept, earlier: [null] })],
     ["with an empty entry", (kept) => ({ ...kept, models: [...kept.models, null] })],
@@ -338,13 +389,13 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
     ["with a model of another provider", (kept) => ({ ...kept, models: [{ ...kept.models[0], providerID: "own" }] })],
   ])("takes no list %s, and writes it anew", async (_what, damaged) => {
     await loaded(process.execPath, []);
-    const whole = readFileSync(keptList(), "utf8");
-    writeFileSync(keptList(), JSON.stringify(damaged(JSON.parse(whole) as KeptList)) ?? "{");
+    const whole = keptText();
+    keepText(JSON.stringify(damaged(JSON.parse(whole) as KeptList)));
 
     const report = await loaded(process.execPath, []);
 
     expect(report).toMatchObject({ listedAtOnce: [], own: { outcome: "sent" }, ours: { outcome: SERVED } });
-    expect(readFileSync(keptList(), "utf8")).toBe(whole);
+    expect(keptText()).toBe(whole);
   }, RUN_TIMEOUT_MILLISECONDS);
 
   it("answers a request for a model nobody offers though its folder unloads while it waits", async () => {
@@ -354,9 +405,9 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
 
   it("still takes a model last used under an earlier provider id for its own, and serves or refuses it", async () => {
     await loaded(process.execPath, []);
-    const kept = JSON.parse(readFileSync(keptList(), "utf8")) as KeptList;
+    const kept = keptNow();
     const models = kept.models.map((model) => ({ ...model, providerID: "former" }));
-    writeFileSync(keptList(), JSON.stringify({ ...kept, providerID: "former", name: "former", models }));
+    keepText(JSON.stringify({ ...kept, providerID: "former", name: "former", models }));
 
     for (let start = 0; start < 2; start++) {
       const report = await loaded<Record<"atOnce" | "later" | "gone", Asked>>(process.execPath, [], ["renamed", "former"]);
@@ -385,8 +436,8 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
 
   it("answers for no provider of the user's whose id it had before", async () => {
     await loaded(process.execPath, []);
-    const kept = JSON.parse(readFileSync(keptList(), "utf8")) as KeptList;
-    writeFileSync(keptList(), JSON.stringify({ ...kept, providerID: "former", models: [] }));
+    const kept = keptNow();
+    keepText(JSON.stringify({ ...kept, providerID: "former", models: [] }));
     const restore = replacedInProcessEntry(home, countingStart);
     try {
       const report = await loaded<TheirsReport>(process.execPath, [], ["theirs", "former"]);

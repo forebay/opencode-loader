@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { interrupterSource } from "../siblings/opencode-proxy/test/fixtures/interrupter.js";
 import {
@@ -19,10 +20,13 @@ import { OWN_ANSWER, OWN_MODEL, ownProvider, type OwnProvider } from "../sibling
 import { leakedFiles, realOpencodeFiles } from "../siblings/opencode-proxy/test/fixtures/real-home.js";
 import { builtCatalog, checkedSpisorHost, spisorHost, type World } from "./catalog-world.js";
 import { endToEndRoot, liesUnderOnWindows } from "./end-to-end-gate.js";
-import { homeWithEntry, keptList, liveRuns, LOADER, recordRunHere, replacedInProcessEntry, runRecords, setLoaderSetting, shortenedBound, type Home } from "./home.js";
-import { bundledProvider, MODEL_REFERENCE, PROVIDER, providerManifest, SERVED } from "./provider.js";
+import { homeWithEntry, liveRuns, LOADER, recordRunHere, replacedInProcessEntry, runRecords, setLoaderSetting, shortenedBound, type Home } from "./home.js";
+import { bundledProvider, MODEL, MODEL_REFERENCE, PROVIDER, providerManifest, SERVED } from "./provider.js";
+import { openedTerminal, recentIn, type Terminal } from "./terminal.js";
 import { userPathEntriesUnder } from "./user-path.js";
+import { witnessIn, type Witness } from "./witness.js";
 
+const IS_LINUX = process.platform === "linux";
 const IS_WINDOWS = process.platform === "win32";
 const RUN_BOUND_MILLISECONDS = 180000;
 const TEST_TIMEOUT_MILLISECONDS = 300000;
@@ -50,6 +54,31 @@ beforeAll(async () => {
 function setProviderId(home: Home, providerId: string): void {
   mkdirSync(dirname(home.frontDoorSettings), { recursive: true });
   writeFileSync(home.frontDoorSettings, JSON.stringify({ opencode: { providerId } }), { flag: "wx" });
+}
+
+/** Calls `use` with the store OpenCode keeps its sessions and its plugins' values in. */
+function withStore<Answer>(environment: NodeJS.ProcessEnv, use: (store: DatabaseSync) => Answer): Answer {
+  const store = new DatabaseSync(join(environment.XDG_DATA_HOME!, "opencode", "opencode.db"));
+  try {
+    return use(store);
+  } finally {
+    store.close();
+  }
+}
+
+/** The one value OpenCode keeps for the entry, the models last offered. */
+const KEPT = "key LIKE 'plugin:%:models-last-offered'";
+
+function forgetKept(environment: NodeJS.ProcessEnv): void {
+  expect(withStore(environment, (store) => store.prepare(`DELETE FROM kv WHERE ${KEPT}`).run().changes)).toBe(1);
+}
+
+function damageKept(environment: NodeJS.ProcessEnv): void {
+  withStore(environment, (store) => {
+    const { value } = store.prepare(`SELECT value FROM kv WHERE ${KEPT}`).get() as { value: string };
+    const damaged = { ...(JSON.parse(value) as object), models: [{ id: "claude-old", providerID: PROVIDER_ID }] };
+    store.prepare(`UPDATE kv SET value = ? WHERE ${KEPT}`).run(JSON.stringify(damaged));
+  });
 }
 
 /** No OpenCode is left running, and nothing of the runs under `base` is in the real home. */
@@ -177,7 +206,7 @@ export async function startHost(options) {
   ])("never lets another vendor answer a prompt for the model last used, one of this loader's, though it starts slowly, with %s", async (_what, lost) => {
     const laid = await laidOut();
     expect((await laid.opencode(ASKED)).stdout).toContain(SERVED);
-    if (lost) rmSync(keptList(laid.home));
+    if (lost) forgetKept(laid.environment);
     replacedInProcessEntry(laid.home, slowStart);
 
     const run = await laid.opencode(ASKED_NO_MODEL);
@@ -204,6 +233,84 @@ export async function startHost(options) {
     expect(run.stdout, run.stderr).toContain(SERVED);
   }, TEST_TIMEOUT_MILLISECONDS);
 
+  const RENAMED = "renamed";
+  const RENAMED_MODEL = `${RENAMED}/${MODEL}`;
+
+  /** A home OpenCode never ran in, whose host starts slowly or never, with a witness of who is asked. */
+  async function firstStart(start: (original: string) => string, configuration: object = {}, providerId = PROVIDER_ID): Promise<Laid & Witness> {
+    const laid = await laidOut({}, configuration);
+    if (providerId !== PROVIDER_ID) setProviderId(laid.home, providerId);
+    shortenedBound(laid.home, "START_BOUND_MILLISECONDS", 12000);
+    replacedInProcessEntry(laid.home, start);
+    return { ...laid, ...witnessIn(laid.home.opencodeConfig, [PROVIDER_ID, RENAMED]) };
+  }
+
+  it.each([
+    ["the configured model under an id only the host knows", { model: RENAMED_MODEL }, SERVED],
+    ["no model at all", {}, "answered by the witness"],
+  ])("has a first prompt of a first start, sent before the host is up, go where it would go after, with %s", async (_what, configuration, answer) => {
+    const laid = await firstStart(slowStart, configuration, RENAMED);
+
+    const run = await laid.opencode(ASKED_NO_MODEL);
+
+    expect(`${run.stdout}${run.stderr}`).toContain(answer);
+    expect(laid.asked()).toHaveLength(answer === SERVED ? 0 : 1);
+  }, TEST_TIMEOUT_MILLISECONDS);
+
+  it("asks no vendor nobody chose while the host never comes, tells why, and leaves one that is named alone", async () => {
+    const laid = await firstStart(() => HUNG);
+
+    const refused = await laid.opencode(ASKED_NO_MODEL);
+    const askedAt = Date.now();
+    const named = await laid.opencode(["run", "--title", "asked", "-m", "opencode/big-pickle", "say hi"]);
+
+    expect(refused.stderr).toMatch(/by itself while opencode-loader does not run[^]*did not start within 12 seconds/);
+    expect(named.stderr).toContain("answered by the witness");
+    expect(Date.now() - askedAt).toBeLessThan(12000);
+    expect(laid.asked()).toEqual(["opencode"]);
+  }, TEST_TIMEOUT_MILLISECONDS);
+
+  /** Enters `commands`, then a prompt as soon as OpenCode's terminal takes one, and answers what it wrote by `until`. */
+  async function typedAtOnce(laid: Laid & Witness, commands: readonly string[], until: (terminal: Terminal) => boolean): Promise<string> {
+    const terminal = await openedTerminal(opencodeBinary(version), laid.project, laid.environment, laid);
+    try {
+      for (const command of commands) await terminal.entered(command);
+      await terminal.prompted("say hi");
+      await expect.poll(() => until(terminal), { timeout: 60000 }).toBe(true);
+      return terminal.written();
+    } finally {
+      await terminal.closed();
+    }
+  }
+
+  describe.runIf(IS_LINUX)("typed into its terminal before the host is up", () => {
+    it.each([
+      ["the configured model", { model: MODEL_REFERENCE }, PROVIDER_ID],
+      ["the configured model under an id only the host knows", { model: RENAMED_MODEL }, RENAMED],
+    ])("is served by this loader when it is meant for %s, though it is the first start", async (_what, configuration, providerId) => {
+      const laid = await firstStart(slowStart, configuration, providerId);
+
+      const written = await typedAtOnce(laid, [], (terminal) => laid.asked().length > 0 || terminal.written().includes("served by"));
+
+      expect(laid.asked()).toEqual([]);
+      expect(written).toContain("served by");
+    }, TEST_TIMEOUT_MILLISECONDS);
+
+    it("is refused rather than sent to a vendor nobody chose, and goes to one the user picks there", async () => {
+      const laid = await firstStart(() => HUNG);
+
+      const written = await typedAtOnce(laid, [], (terminal) => laid.asked().length > 0 || terminal.written().includes("by itself"));
+      const refusedAt = laid.asked();
+      const pickedWithItsDefaultVariant = ["/models", "own", ""];
+      await typedAtOnce(laid, pickedWithItsDefaultVariant, () => laid.asked().length > 0);
+
+      expect(refusedAt).toEqual([]);
+      expect(written).toContain("by itself");
+      expect(recentIn(laid.environment)[0]).toEqual({ providerID: "own", modelID: "m" });
+      expect(laid.asked()).toEqual(["own"]);
+    }, TEST_TIMEOUT_MILLISECONDS);
+  });
+
   itOnce("lists the models it kept at once, before it is up", async () => {
     const laid = await laidOut();
     expect((await laid.opencode(ASKED)).stdout).toContain(SERVED);
@@ -218,8 +325,7 @@ export async function startHost(options) {
     const laid = await laidOut();
     expect((await laid.opencode(ASKED)).stdout).toContain(SERVED);
     replacedInProcessEntry(laid.home, () => HUNG);
-    const kept = JSON.parse(readFileSync(keptList(laid.home), "utf8")) as object;
-    writeFileSync(keptList(laid.home), JSON.stringify({ ...kept, models: [{ id: "claude-old", providerID: PROVIDER_ID }] }));
+    damageKept(laid.environment);
 
     const mine = await laid.opencode(ASKED_OWN);
 

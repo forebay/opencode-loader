@@ -1,4 +1,5 @@
 // Loads the entry as OpenCode's server does and plays the scenario it is given, printing what the entry did.
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 type Unload = () => Promise<void>;
@@ -15,6 +16,7 @@ interface Entry {
 interface ProviderInfo {
   id: string;
   package: string;
+  activation?: string;
   settings?: { baseURL?: string };
 }
 
@@ -29,9 +31,20 @@ type Listener = (event: { type: string; created: number; data: { sessionID?: str
 const SESSION = "ses_test";
 const OWN: ModelRef = { providerID: "own", id: "m" };
 const OURS: ModelRef = { providerID: "forebay", id: "claude-sonnet-4-5" };
+/** A model of a provider OpenCode brings itself, which its terminal takes when it lists none the user chose. */
+const FREE: ModelRef = { providerID: "free", id: "f" };
 const CLIENT = "@opencode/ai/providers/anthropic-compatible";
 
-const [entry, scenario = "one", given] = process.argv.slice(2) as [string, string?, string?];
+/** What OpenCode keeps for the plugin beside its sessions, in a file so that the next run finds it. */
+const [entry, storage, scenario = "one", given] = process.argv.slice(2) as [string, string, string?, string?];
+
+function stored(): Record<string, unknown> {
+  return existsSync(storage) ? (JSON.parse(readFileSync(storage, "utf8")) as Record<string, unknown>) : {};
+}
+
+function store(change: Record<string, unknown>): void {
+  writeFileSync(storage, JSON.stringify({ ...stored(), ...change }));
+}
 
 /** OpenCode loads a plugin's file anew whenever it changed, its module variables starting over. */
 async function loaded(generation = 0): Promise<Entry["default"]> {
@@ -51,6 +64,7 @@ class Folder {
   readonly #hooks = new Set<{ name: string; run: Hook; providerID?: string }>();
   readonly #listeners = new Set<Listener>();
   #registry = new Map<string, Listed>();
+  #answers: { type: "assistant"; model: ModelRef }[] = [];
   #session: { id: string; model?: ModelRef } = { id: SESSION };
   /** The model OpenCode's configuration names, the one last used, and those its agents name. */
   configured: ModelRef | undefined;
@@ -91,10 +105,20 @@ class Folder {
   async asked(model?: ModelRef): Promise<{ milliseconds: number; provider: string; outcome: string }> {
     this.#session = { id: SESSION, ...(model === undefined ? {} : { model }) };
     const askedAt = Date.now();
-    for (const hook of this.#hooksOf("prompt")) await hook.run({ sessionID: SESSION });
+    for (const hook of this.#hooksOf("prompt")) await hook.run({ sessionID: SESSION, prompt: { text: "hi" } });
     const chosen = model ?? [this.configured, this.lastUsed].find((each) => each !== undefined && this.#lists(each)) ?? OWN;
     const answer = this.#lists(chosen) ? await this.requested(chosen) : "not listed";
     return { milliseconds: Date.now() - askedAt, provider: chosen.providerID, outcome: answer };
+  }
+
+  /** Sends a session's first prompt as OpenCode's terminal or its desktop app does, which names the model it took by itself. */
+  async askedWithTaken(by: "terminal" | "app"): Promise<{ provider: string; outcome: string }> {
+    this.#session = { id: SESSION, model: FREE };
+    const event = by === "terminal" ? { prompt: { text: "hi", agents: [] } } : { prompt: { text: "hi" }, metadata: { model: { providerID: FREE.providerID, modelID: FREE.id } } };
+    for (const hook of this.#hooksOf("prompt")) await hook.run({ sessionID: SESSION, ...event });
+    const { model } = this.#session;
+    this.#answers.push({ type: "assistant", model: model! });
+    return { provider: model!.providerID, outcome: this.#lists(model!) ? await this.requested(model!) : "not listed" };
   }
 
   /** Sends a request for `model`, as a turn OpenCode takes up by itself does, with no prompt before it. */
@@ -104,7 +128,7 @@ class Folder {
     const { baseURL } = this.#registry.get(model.providerID)!.provider.settings!;
     const request = new Request(`${baseURL}/messages`, { method: "POST", headers, body });
     const event: Record<string, unknown> = { sessionID: SESSION, kind: "primary", model, request };
-    for (const hook of this.#hooksOf("http.request", model.providerID)) await hook.run(event);
+    for (const hook of [...this.#hooksOf("http.request", model.providerID), ...this.#hooksOf("http.request")]) await hook.run(event);
     if (event.response === undefined) return "sent";
     const said = (await (event.response as Response).json()) as { error?: { message: string }; content?: { text: string }[] };
     return said.error?.message ?? said.content!.map(({ text }) => text).join("");
@@ -129,7 +153,8 @@ class Folder {
   #rebuilt(): void {
     const registry = new Map<string, Listed>();
     const add = ({ info, models }: { info: ProviderInfo; models: { id: string }[] }): void => void registry.set(info.id, { provider: info, models: new Map(models.map((model) => [model.id, model])) });
-    const editor = { add, get: (id: string) => registry.get(id) };
+    add({ info: { id: FREE.providerID, package: CLIENT, activation: "enabled", settings: { baseURL: "https://free.invalid/v1" } }, models: [FREE] });
+    const editor = { add, get: (id: string) => registry.get(id), list: () => [...registry.values()] };
     for (const transform of this.#earlyTransforms) transform(editor);
     for (const id of this.#isLoaded ? this.#configuredProviders : []) {
       const models = [...(registry.get(id)?.models.values() ?? []), OWN];
@@ -162,13 +187,21 @@ class Folder {
         },
       },
       plugin: { list: async () => ({ data: this.#isLoaded ? [{ id: "opencode-loader" }] : [] }) },
+      storage: {
+        get: async (key: string) => stored()[key],
+        set: async (key: string, value: unknown) => store({ [key]: value }),
+        remove: async (key: string) => store({ [key]: undefined }),
+      },
+      integration: { connection: { active: async () => undefined } },
       agent: { list: async () => ({ data: this.agents }) },
       session: {
         get: async () => this.#session,
-        context: async () => [],
+        switchModel: async ({ model }: { model: ModelRef }) => void (this.#session = { ...this.#session, model }),
+        context: async () => this.#answers,
         list: async () => {
           if (this.sessionsFail) throw new Error("no sessions are told");
-          return { data: this.lastUsed === undefined ? [] : [{ id: "ses_before", model: this.lastUsed, time: { updated: 1 } }] };
+          const before = this.lastUsed === undefined ? [] : [{ id: "ses_before", model: this.lastUsed, time: { updated: 1 } }];
+          return { data: [{ ...this.#session, time: { updated: 2 } }, ...before] };
         },
         hook: async (name: string, run: Hook, options?: { providerID: string }) => registered(this.#hooks, { name, run, ...options }),
       },
@@ -233,6 +266,25 @@ const scenarios: Record<string, () => Promise<object>> = {
     const lastUsed = await of((folder) => (folder.lastUsed = OURS));
     const ownBeforeLastUsed = await of((folder) => Object.assign(folder, { configured: OWN, lastUsed: OURS }));
     return { configured, lastUsed, ownBeforeLastUsed };
+  },
+  /** First prompts whose model OpenCode's terminal or app, the one `given`, took by itself while the host starts. */
+  async taken() {
+    const of = async (set: Partial<Folder>): Promise<object> => {
+      const folder = Object.assign(await Folder.of(await loaded()), set);
+      const outcome = await folder.askedWithTaken(given as "terminal" | "app");
+      await folder.unload();
+      return outcome;
+    };
+    const none = await of({});
+    return { none, ours: await of({ configured: OURS }), own: await of({ configured: OWN }), lastUsed: await of({ lastUsed: OURS }), noneAfterUse: await of({}) };
+  },
+  /** One session's prompts whose model nobody chose, to a host that does not come: at first, at once after, and later. */
+  async sentAgain() {
+    const folder = await Folder.of(await loaded());
+    const first = await folder.askedWithTaken("app");
+    const atOnce = await folder.askedWithTaken("app");
+    await new Promise((resolve) => setTimeout(resolve, Number(given)));
+    return { outcomes: [first, atOnce, await folder.askedWithTaken("app")].map(({ outcome }) => outcome) };
   },
   /** Two folders at once, then a reload of one, all unloaded, and a folder loaded while the host of another still stops. */
   async folders() {

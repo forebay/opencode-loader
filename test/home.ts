@@ -173,11 +173,6 @@ export function shortenedBound(home: Home, name: "START_BOUND_MILLISECONDS" | "S
   writeFileSync(home.entry, shortened);
 }
 
-/** The list the entry keeps of the models last offered. */
-export function keptList(home: Home): string {
-  return join(home.places.SPISOR_CACHE!, "hosts", LOADER, "opencode-models.json");
-}
-
 /** The installed typescript-host bundle the in-process entry loads: its folder in the home's cache. */
 export function installedLanguageHost(home: Home): string {
   const hint = JSON.parse(readFileSync(join(home.places.SPISOR_CACHE!, "hosts", "typescript-host.json"), "utf8")) as { host: string };
