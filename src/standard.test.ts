@@ -3,10 +3,13 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { LOADER_BUNDLE, REPOSITORY, SPISOR_HOST } from "../scripts/library-build.ts";
+import { LOADER_BUNDLE, REPOSITORY, SIBLINGS, SPISOR_HOST } from "../scripts/library-build.ts";
 
 const PACKAGE = JSON.parse(readFileSync(join(REPOSITORY, "package.json"), "utf8")) as { name: string; version: string };
-const STANDARD = JSON.parse(readFileSync(join(REPOSITORY, "standard.json"), "utf8")) as { application: { entry: { runsInProcess: boolean } } };
+const STANDARD = JSON.parse(readFileSync(join(REPOSITORY, "standard.json"), "utf8")) as {
+  application: { home: { candidates: string[] }; packages: Record<string, string>; entry: { runsInProcess: boolean } };
+};
+const OPENCODE = JSON.parse(readFileSync(join(SIBLINGS, "opencode-proxy", "test", "opencode-version.json"), "utf8")) as { package: string };
 
 let base: string;
 
@@ -21,6 +24,14 @@ afterEach(() => {
 describe("the loader's standard", () => {
   it("runs its entry inside OpenCode's own process", () => {
     expect(STANDARD.application.entry.runsInProcess).toBe(true);
+  });
+
+  it("names the package of the OpenCode the tests run", () => {
+    expect(STANDARD.application.packages.npm).toBe(OPENCODE.package);
+  });
+
+  it("looks for OpenCode's configuration only where OpenCode reads it", () => {
+    expect(STANDARD.application.home.candidates).toEqual(["~/.config/opencode"]);
   });
 });
 

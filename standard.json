@@ -8,12 +8,11 @@
       "nativeEnv": "OPENCODE_CONFIG_DIR",
       "xdgSubdir": "opencode",
       "candidates": [
-        "~/.config/opencode",
-        "~/.opencode"
+        "~/.config/opencode"
       ]
     },
     "packages": {
-      "npm": "opencode-ai"
+      "npm": "@opencode/cli"
     },
     "entry": {
       "runsInProcess": true,
