@@ -240,6 +240,16 @@ function expectOthersAtOnce(folder: FolderReport): void {
 
 const NO_HOST = 'export function startHost() {\n  throw new Error("no host today");\n}\n';
 
+/** The bundle's own start, a second later. */
+function startAfterASecond(original: string): string {
+  return `import { startHost as start } from ${JSON.stringify(`./${original}`)};
+export async function startHost(options) {
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  return start(options);
+}
+`;
+}
+
 /** A host whose front door sets up and has no model to offer. */
 const HOST_WITHOUT_MODELS = `export async function startHost() {
   const frontDoor = async (context) => {
@@ -371,6 +381,27 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
       ]);
     } finally {
       restore();
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("lets no free model answer for the configured one of ours, though the user was told of its vendor before", async () => {
+    const inTheTerminal = { by: "terminal", takes: "free", configured: "ours", follows: true };
+    const restore = replacedInProcessEntry(home, () => NO_HOST);
+    try {
+      await expectCases([
+        ["a free model that the app names", { by: "app 2.6.6", takes: "free", configured: "ours" }, "refused: took it while opencode-loader does not run"],
+        ["one in the app again", { by: "app 2.5.1", takes: "free", configured: "ours", follows: true }, "free, sent"],
+        ["one the terminal took", inTheTerminal, "forebay, no host today"],
+        ["none named to run", { by: "run", configured: "ours", follows: true }, "forebay, no host today"],
+      ]);
+    } finally {
+      restore();
+    }
+    const restoreFast = replacedInProcessEntry(home, startAfterASecond);
+    try {
+      await expectCases([["one the terminal took while the host starts", inTheTerminal, "forebay, served"]]);
+    } finally {
+      restoreFast();
     }
   }, RUN_TIMEOUT_MILLISECONDS);
 
