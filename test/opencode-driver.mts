@@ -282,6 +282,11 @@ async function until(condition: () => boolean): Promise<void> {
   while (!condition()) await new Promise((resolve) => setTimeout(resolve, 1));
 }
 
+/** Lets everything that is due run. */
+function turn(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
 async function timed<Answer>(work: () => Promise<Answer>): Promise<{ answer: Answer; milliseconds: number }> {
   const startedAt = Date.now();
   const answer = await work();
@@ -362,17 +367,57 @@ const scenarios: Record<string, () => Promise<object>> = {
     const stays = await Folder.of(await loaded(3));
     return { outcome: (await stays.asked(OURS)).outcome };
   },
-  /** A request that waits for the host while its folder unloads, and one that is interrupted meanwhile. */
+  /** A request that waits for the host while its folder unloads. */
   async waiting() {
     const folder = await Folder.of(await loaded());
-    await folder.asked(OWN);
-    const cut = folder.asked(OURS);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    folder.interrupted();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    const resumed = folder.requested(OURS);
+    const waited = folder.asked(OURS);
+    await turn();
     const { milliseconds } = await timed(() => folder.unload());
-    return { cut: (await cut).outcome, resumed: await resumed, milliseconds };
+    return { waited: (await waited).outcome, milliseconds };
+  },
+  /**
+   * Requests whose Session OpenCode interrupts at a point of their wait for a host that comes only when told to: long
+   * before, after their folder unloaded, and at each time the entry looks at what is offered until they are answered.
+   */
+  async interrupted() {
+    const gate = globalThis as { released?: Promise<void>; looked?: () => void };
+    const cut = async (at: (folder: Folder, release: () => void) => Promise<void> | void): Promise<string> => {
+      let release = (): void => undefined;
+      gate.released = new Promise((resolve) => (release = resolve));
+      const folder = await Folder.of(await loaded());
+      const waiting = folder.asked(OURS);
+      await turn();
+      await at(folder, release);
+      release();
+      const { outcome } = await waiting;
+      gate.looked = undefined;
+      await folder.unload();
+      return outcome;
+    };
+    const before = await cut(async (folder) => {
+      folder.interrupted();
+      await turn();
+    });
+    const unloaded = await cut(async (folder) => {
+      await folder.unload();
+      folder.interrupted();
+      await turn();
+    });
+    const meanwhile: string[] = [];
+    for (let nth = 1, isCut = true; isCut; nth++) {
+      isCut = false;
+      let looks = 0;
+      const outcome = await cut((folder) => {
+        gate.looked = () => {
+          looks += 1;
+          if (looks !== nth) return;
+          isCut = true;
+          folder.interrupted();
+        };
+      });
+      if (isCut) meanwhile.push(outcome);
+    }
+    return { before, unloaded, meanwhile };
   },
   /** One folder whose prompts to this loader come far enough apart that each finds another start. */
   async again() {
