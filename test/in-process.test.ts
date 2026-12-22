@@ -182,6 +182,21 @@ const HOST_WITH_A_RUNNING_REQUEST = `export async function startHost() {
 }
 `;
 
+/** A host that comes when the driver releases it, whose front door tells the driver each time its models are looked at. */
+const HOST_THAT_WAITS = `export async function startHost() {
+  await globalThis.released;
+  const frontDoor = async (context) => {
+    await context.session.hook("http.request", (event) => void (event.response = Response.json({ content: [{ text: "served by the host" }] })), { providerID: "forebay" });
+    const adding = await context.provider.transform((editor) => {
+      globalThis.looked?.();
+      editor.add({ info: { id: "forebay", name: "forebay", settings: { baseURL: "https://host.invalid/v1" } }, models: [{ id: ${JSON.stringify(MODEL)} }] });
+    });
+    return async () => void (await adding.dispose());
+  };
+  return { ended: new Promise(() => {}), stop: async () => undefined, service: () => frontDoor };
+}
+`;
+
 /** The provider id opencode-proxy has unless its settings say otherwise. */
 const PROVIDER_ID = "forebay";
 
@@ -499,10 +514,22 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
     }
   }, RUN_TIMEOUT_MILLISECONDS);
 
-  it("answers a request that waited while its folder unloaded, and asks no provider for one interrupted meanwhile", async () => {
-    const report = await loaded<{ cut: string; resumed: string; milliseconds: number }>(process.execPath, [], ["waiting"]);
-    expect(report).toMatchObject({ cut: "OpenCode ended the request", resumed: SERVED });
+  it("answers a request that waited while its folder unloaded", async () => {
+    const report = await loaded<{ waited: string; milliseconds: number }>(process.execPath, [], ["waiting"]);
+    expect(report.waited).toBe(SERVED);
     expect(report.milliseconds).toBeLessThan(AT_ONCE_MILLISECONDS);
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("asks no provider for a request interrupted at any point of its wait", async () => {
+    const restore = replacedInProcessEntry(home, () => HOST_THAT_WAITS);
+    try {
+      const { before, unloaded, meanwhile } = await loaded<{ before: string; unloaded: string; meanwhile: string[] }>(process.execPath, [], ["interrupted"]);
+      const ended = "OpenCode ended the request";
+      expect({ before, unloaded, meanwhile }).toEqual({ before: ended, unloaded: ended, meanwhile: meanwhile.map(() => ended) });
+      expect(meanwhile.length).toBeGreaterThan(1);
+    } finally {
+      restore();
+    }
   }, RUN_TIMEOUT_MILLISECONDS);
 
   it("keeps the host while a request runs that began before an unload, for the folder loaded again too", async () => {
