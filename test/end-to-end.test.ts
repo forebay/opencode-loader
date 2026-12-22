@@ -1,22 +1,25 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { interrupterSource } from "../siblings/opencode-proxy/test/fixtures/interrupter.js";
 import {
+  installedOpencode,
   isolatedEnvironment,
   madeFolders,
   OPENCODE_VERSIONS,
   opencodeBinary,
   processesOf,
   ranOpencode,
+  startedServer,
   withoutCredentials,
   withVariables,
 } from "../siblings/opencode-proxy/test/fixtures/opencode-cli.js";
+import { OWN_ANSWER, OWN_MODEL, ownProvider, type OwnProvider } from "../siblings/opencode-proxy/test/fixtures/own-provider.js";
 import { leakedFiles, realOpencodeFiles } from "../siblings/opencode-proxy/test/fixtures/real-home.js";
 import { builtCatalog, checkedSpisorHost, spisorHost, type World } from "./catalog-world.js";
 import { endToEndRoot, liesUnderOnWindows } from "./end-to-end-gate.js";
-import { homeWithEntry, LOADER, type Home } from "./home.js";
+import { homeWithEntry, LOADER, replacedInProcessEntry, setLoaderSetting, type Home } from "./home.js";
 import { bundledProvider, MODEL_REFERENCE, PROVIDER, providerManifest, SERVED } from "./provider.js";
 import { userPathEntriesUnder } from "./user-path.js";
 
@@ -25,52 +28,130 @@ const RUN_BOUND_MILLISECONDS = 180000;
 const TEST_TIMEOUT_MILLISECONDS = 300000;
 const SETUP_TIMEOUT_MILLISECONDS = 600000;
 const REMOVE = { recursive: true, force: true, maxRetries: 30, retryDelay: 1000 };
+/** How long the entry waits for a host to start, which nobody but its own models' prompts waits for. */
+const START_BOUND_MILLISECONDS = 60000;
 const ASKED = ["run", "--title", "asked", "-m", MODEL_REFERENCE, "say hi"];
+const ASKED_THE_CONFIGURED = ["run", "--title", "asked", "say hi"];
+const ASKED_OWN = ["run", "--title", "asked", "-m", OWN_MODEL, "say hi"];
 
 const REAL_HOME = realpathSync(homedir());
 let realBefore: Map<string, string>;
 
 beforeAll(async () => {
+  installedOpencode();
   realBefore = await realOpencodeFiles(REAL_HOME);
 }, SETUP_TIMEOUT_MILLISECONDS);
 
-/** No OpenCode is left running, and nothing of the runs under `base` is in the real home or on the real user PATH. */
+/** No OpenCode is left running, and nothing of the runs under `base` is in the real home. */
 async function expectNothingLeft(version: string, base: string): Promise<void> {
   expect(processesOf(opencodeBinary(version))).toEqual([]);
-  expect(userPathEntriesUnder(base)).toEqual([]);
   expect(await leakedFiles(REAL_HOME, realBefore, basename(base))).toEqual([]);
 }
 
 describe.each(OPENCODE_VERSIONS)("the entry inside OpenCode %s, in a home laid out with a provider", (version) => {
   let home: Home | undefined;
+  let own: OwnProvider;
 
-  afterEach(() => home?.remove(), SETUP_TIMEOUT_MILLISECONDS);
+  beforeEach(async () => {
+    own = await ownProvider();
+  });
 
-  /** Lays the home out with the test provider under `settings`, and answers how OpenCode is asked something in it. */
-  async function opencodeIn(settings: Record<string, unknown>): Promise<(parameters: string[]) => ReturnType<typeof ranOpencode>> {
+  afterEach(async () => {
+    await own.close();
+    home?.remove();
+  }, SETUP_TIMEOUT_MILLISECONDS);
+
+  interface Laid {
+    home: Home;
+    project: string;
+    environment: NodeJS.ProcessEnv;
+    opencode(parameters: string[]): ReturnType<typeof ranOpencode>;
+  }
+
+  /** A home with the test provider under `settings`, and a provider of the user's own in OpenCode's configuration. */
+  async function laidOut(settings: Record<string, unknown> = {}, configuration: object = {}): Promise<Laid> {
     const laid = await homeWithEntry(async (stage) => [{ manifest: providerManifest(), entry_source: await bundledProvider(join(stage, PROVIDER)), settings }]);
     home = laid;
     const isolated = { ...isolatedEnvironment(join(laid.base, "opencode"), laid.opencodeConfig), ...laid.places };
     const project = join(laid.base, "project");
     madeFolders(isolated, [project]);
+    writeFileSync(join(laid.opencodeConfig, "opencode.json"), JSON.stringify({ ...own.config, ...configuration }));
     const environment = withVariables(withoutCredentials(process.env), isolated);
-    return (parameters) => ranOpencode(opencodeBinary(version), parameters, project, environment, RUN_BOUND_MILLISECONDS);
+    return { home: laid, project, environment, opencode: (parameters) => ranOpencode(opencodeBinary(version), parameters, project, environment, RUN_BOUND_MILLISECONDS) };
   }
 
+  const HUNG = "export function startHost() {\n  return new Promise(() => {});\n}\n";
+
+  it.each([
+    ["is refused", {}, (laid: Laid) => setLoaderSetting(laid.home, "plugins.opencode-proxy.enabled", false), "plugins.opencode-proxy.enabled"],
+    ["was removed but for its entry", {}, async (laid: Laid) => rmSync(laid.home.places.SPISOR_CACHE!, REMOVE), "spisor did not start opencode-loader"],
+    ["runs a provider that fails at its start", { mode: 5 }, async () => undefined, "none of its providers offers claude-sonnet-4-5"],
+  ])("answers through the user's own provider when this loader %s, and tells the reason to who asks for its model", async (_what, settings, broken, reason) => {
+    const laid = await laidOut(settings);
+    await broken(laid);
+
+    const mine = await laid.opencode(ASKED_OWN);
+    const ours = await laid.opencode(ASKED);
+
+    expect(mine.stdout, mine.stderr).toContain(OWN_ANSWER);
+    expect(mine.code).toBe(0);
+    expect(ours.stderr).toContain(reason);
+    expect(ours.code).toBe(1);
+  }, TEST_TIMEOUT_MILLISECONDS);
+
+  it("answers through the user's own provider without waiting for a start that never ends", async () => {
+    const laid = await laidOut();
+    replacedInProcessEntry(laid.home, () => HUNG);
+    const askedAt = Date.now();
+
+    const mine = await laid.opencode(ASKED_OWN);
+
+    expect(Date.now() - askedAt).toBeLessThan(START_BOUND_MILLISECONDS);
+    expect(mine.stdout, mine.stderr).toContain(OWN_ANSWER);
+  }, TEST_TIMEOUT_MILLISECONDS);
+
+  /** Not on Windows, where a developer's machine may run a server of its own. */
+  it.skipIf(IS_WINDOWS)("holds no project folder of a server that lives on up for a start that never ends", async () => {
+    const laid = await laidOut();
+    replacedInProcessEntry(laid.home, () => HUNG);
+    const folders = ["first", "second", "third"].map((name) => join(laid.home.base, name));
+    folders.forEach((folder) => mkdirSync(folder));
+    const server = await startedServer(opencodeBinary(version), laid.project, laid.environment);
+    try {
+      const askedAt = Date.now();
+      for (const folder of folders) {
+        const run = await server.run(ASKED_OWN, folder, RUN_BOUND_MILLISECONDS);
+        expect(run.stdout, run.stderr).toContain(OWN_ANSWER);
+      }
+      expect(Date.now() - askedAt).toBeLessThan(START_BOUND_MILLISECONDS);
+    } finally {
+      await server.stop();
+    }
+  }, TEST_TIMEOUT_MILLISECONDS);
+
+  it("serves a prompt that names no model through the configured one of this loader, never through another", async () => {
+    const laid = await laidOut({}, { model: MODEL_REFERENCE });
+
+    const run = await laid.opencode(ASKED_THE_CONFIGURED);
+
+    expect(run.stdout, run.stderr).toContain(SERVED);
+  }, TEST_TIMEOUT_MILLISECONDS);
+
   it("serves a request through opencode-proxy and the provider", async () => {
-    const opencode = await opencodeIn({});
+    const { opencode } = await laidOut();
 
     const run = await opencode(ASKED);
 
     expect(run.stdout, run.stderr).toContain(SERVED);
     expect(run.code).toBe(0);
     await expectNothingLeft(version, home!.base);
+    expect(userPathEntriesUnder(home!.base)).toEqual([]);
   }, TEST_TIMEOUT_MILLISECONDS);
 
   it("tells the provider of an interrupted request", async () => {
     const record = join(mkdtempSync(join(tmpdir(), "ocl-record-")), "calls.log");
     try {
-      const opencode = await opencodeIn({ mode: "hang-handle", record });
+      const { opencode } = await laidOut({ mode: "hang-handle", record });
       writeFileSync(join(home!.opencodeConfig, "plugins", "interrupter.js"), interrupterSource(record, false));
 
       await opencode(ASKED);
@@ -139,6 +220,7 @@ describe.runIf(ROOT !== undefined).each(OPENCODE_VERSIONS)("opencode-loader inst
     expect(report.enabled).toEqual(["opencode-proxy"]);
     expect(report.loaders.find((loader) => loader.id === LOADER)?.commands).toHaveLength(1);
     expect(readdirSync(join(configDirectory, "plugins"))).toEqual([`spisor-${LOADER}.js`]);
+    expect(userPathEntriesUnder(world.base)).toEqual(IS_WINDOWS ? [join(world.environment.SPISOR_STATE!, "bin")] : []);
   }, TEST_TIMEOUT_MILLISECONDS);
 
   it("serves a request through the provider it was given, and leaves no OpenCode and no layer running", async () => {

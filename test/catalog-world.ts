@@ -13,7 +13,7 @@ import {
   STAGE_BUNDLE,
   sharedLibraryName,
 } from "../scripts/library-build.ts";
-import { FRONT_DOOR } from "./home.js";
+import { FRONT_DOOR, NO_UPSTREAM } from "./home.js";
 import { bundledProvider, providerManifest } from "./provider.js";
 
 const RUN_TIMEOUT_MILLISECONDS = 180000;
@@ -49,7 +49,8 @@ function stagedPlugin(stage: string, id: string, manifest: { entry: string }, bu
 
 async function stagedFrontDoor(stage: string): Promise<string> {
   const source = join(SIBLINGS, FRONT_DOOR);
-  const manifest = JSON.parse(readFileSync(join(source, "plugin.json"), "utf8")) as { entry: string; bundle: { entry: string } };
+  const manifest = JSON.parse(readFileSync(join(source, "plugin.json"), "utf8")) as { entry: string; bundle: { entry: string }; config: { defaults: Record<string, unknown> } };
+  manifest.config.defaults.upstream = NO_UPSTREAM;
   return stagedPlugin(stage, FRONT_DOOR, manifest, await bundlePlugin(join(source, manifest.bundle.entry), join(stage, "bundled", FRONT_DOOR)));
 }
 

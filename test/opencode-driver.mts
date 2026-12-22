@@ -127,6 +127,11 @@ async function* endless(signal: AbortSignal): AsyncGenerator<never> {
   await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
 }
 
+/** What a host replaced for the test counted of itself. */
+function countedHosts(): { stops: number; stopRequests?: number } {
+  return (globalThis as { countedHosts?: { stops: number; stopRequests?: number } }).countedHosts!;
+}
+
 async function timed<Answer>(work: () => Promise<Answer>): Promise<{ answer: Answer; milliseconds: number }> {
   const startedAt = Date.now();
   const answer = await work();
@@ -144,7 +149,7 @@ async function one(): Promise<object> {
 
 const scenarios: Record<string, () => Promise<object>> = {
   one,
-  /** Two folders at once, then a reload of each, and at last both unloaded and one set up again. */
+  /** Two folders at once, then a reload of one, all unloaded, and a folder loaded while the host of another still stops. */
   async folders() {
     const providers: string[][] = [];
     const opened = async (generation: number): Promise<Folder> => {
@@ -160,6 +165,7 @@ const scenarios: Record<string, () => Promise<object>> = {
     await back.unload();
     const stopping = await opened(1);
     const stopped = stopping.unload();
+    while (countedHosts().stopRequests !== 2) await new Promise((resolve) => setTimeout(resolve, 1));
     const last = await opened(2);
     await stopped;
     await last.unload();
@@ -178,11 +184,11 @@ const scenarios: Record<string, () => Promise<object>> = {
   },
   /** A folder that unloads while a request of its front door runs, and is loaded again before the request finished. */
   async running() {
-    const control = globalThis as { requestFinished?: () => void; countedHosts?: { stops: number } };
+    const control = globalThis as { requestFinished?: () => void };
     const folder = await Folder.of(await loaded(0));
     await folder.asked(OURS);
     const { milliseconds } = await timed(() => folder.unload());
-    const stopsWhileRunning = control.countedHosts!.stops;
+    const stopsWhileRunning = countedHosts().stops;
     const back = await Folder.of(await loaded(1));
     const providersAtOnce = [...back.registry.keys()];
     control.requestFinished!();
@@ -192,6 +198,5 @@ const scenarios: Record<string, () => Promise<object>> = {
 };
 
 const report = { id: (await loaded(0)).id, ...(await scenarios[scenario]!()) };
-const { countedHosts } = globalThis as { countedHosts?: object };
-process.stdout.write(`${JSON.stringify({ ...report, hosts: countedHosts })}\n`);
+process.stdout.write(`${JSON.stringify({ ...report, hosts: countedHosts() })}\n`);
 process.exit(0);

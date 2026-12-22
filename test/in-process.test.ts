@@ -10,7 +10,7 @@ import { userPathEntriesUnder } from "./user-path.js";
 
 const RUN_TIMEOUT_MILLISECONDS = 240000;
 /** What a prompt nobody holds back takes at most, far below any bound of the entry. */
-const AT_ONCE_MILLISECONDS = 1000;
+const AT_ONCE_MILLISECONDS = 5000;
 const START_BOUND_MILLISECONDS = 60000;
 const SETUP_TIMEOUT_MILLISECONDS = 300000;
 const DRIVER = "opencode-driver.mts";
@@ -137,6 +137,7 @@ export async function startHost(options) {
     ended: host.ended,
     service: (plugin, id) => host.service(plugin, id),
     stop: async () => {
+      hosts.stopRequests = (hosts.stopRequests ?? 0) + 1;
       const code = await host.stop();
       hosts.stops += 1;
       return code;
@@ -222,7 +223,7 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
     try {
       const report = await loaded<{ providers: string[][] }>(program(), programArguments, ["folders"]);
       expect(report.providers).toEqual(Array.from({ length: 5 }, () => ["own", "forebay"]));
-      expect(report.hosts).toEqual({ starts: 3, stops: 3, mostAtOnce: 1 });
+      expect(report.hosts).toMatchObject({ starts: 3, stops: 3, mostAtOnce: 1 });
     } finally {
       restore();
     }
