@@ -1,4 +1,4 @@
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bundlePlugin } from "@weivel/typescript/bundle";
@@ -21,6 +21,9 @@ export const FRONT_DOOR = "opencode-proxy";
 
 const STANDARD = JSON.parse(readFileSync(join(REPOSITORY, "standard.json"), "utf8")) as { application: Record<string, unknown> };
 const APPLICATION_LAYER = 1;
+
+/** Where the front door sends what no provider serves, on this machine and closed, so that no test reaches a vendor. */
+export const NO_UPSTREAM = "http://127.0.0.1:9";
 
 interface PluginManifest {
   id: string;
@@ -68,7 +71,7 @@ async function frontDoorInstall(stage: string): Promise<Install> {
   const source = join(SIBLINGS, FRONT_DOOR);
   const manifest = JSON.parse(readFileSync(join(source, "plugin.json"), "utf8")) as PluginManifest;
   const bundle = await bundlePlugin(join(source, manifest.bundle.entry), join(stage, FRONT_DOOR));
-  return { manifest: { ...manifest }, entry_source: bundle, settings: {} };
+  return { manifest: { ...manifest }, entry_source: bundle, settings: { upstream: NO_UPSTREAM } };
 }
 
 /** Calls `use` with runtime-testing's service, then unloads it. */
@@ -163,6 +166,17 @@ export function setLoaderSetting(home: Home, key: string, value: unknown): Promi
 export function installedLanguageHost(home: Home): string {
   const hint = JSON.parse(readFileSync(join(home.places.SPISOR_CACHE!, "hosts", "typescript-host.json"), "utf8")) as { host: string };
   return join(home.places.SPISOR_CACHE!, "bundles", "typescript-host", hint.host);
+}
+
+/** Points the installed typescript-host bundle's in-process entry at a module of `source`, until the answer is called. */
+export function replacedInProcessEntry(home: Home, source: (original: string) => string): () => void {
+  const bundle = installedLanguageHost(home);
+  const path = join(bundle, "host.json");
+  const text = readFileSync(path, "utf8");
+  const manifest = JSON.parse(text) as { inProcessEntry: string };
+  writeFileSync(join(bundle, "replaced.mjs"), source(manifest.inProcessEntry));
+  writeFileSync(path, JSON.stringify({ ...manifest, inProcessEntry: "replaced.mjs" }));
+  return () => writeFileSync(path, text);
 }
 
 /** The real places and secrets file a host given `environment` and no home resolves, as runtime's places answer them. */
