@@ -20,7 +20,7 @@ import { OWN_ANSWER, OWN_MODEL, ownProvider, type OwnProvider } from "../sibling
 import { leakedFiles, realOpencodeFiles } from "../siblings/opencode-proxy/test/fixtures/real-home.js";
 import { builtCatalog, checkedSpisorHost, spisorHost, type World } from "./catalog-world.js";
 import { endToEndRoot, liesUnderOnWindows } from "./end-to-end-gate.js";
-import { homeWithEntry, liveRuns, LOADER, recordRunHere, replacedInProcessEntry, runRecords, setLoaderSetting, shortenedBound, type Home } from "./home.js";
+import { homeWithEntry, liveRuns, LOADER, recordRunHere, replacedInProcessEntry, runRecords, setLoaderSetting, shortenedBound, storeModelMap, type Home } from "./home.js";
 import { bundledProvider, MODEL, MODEL_REFERENCE, PROVIDER, providerManifest, SERVED } from "./provider.js";
 import { openedTerminal, recentIn, type Terminal } from "./terminal.js";
 import { APP_PROMPTS, desktopApp } from "./desktop-app.js";
@@ -357,6 +357,18 @@ export async function startHost(options) {
     const listed = await laid.opencode(["models"]);
 
     expect(listed.stdout.split(/\r?\n/)).toContain(MODEL_REFERENCE);
+  }, TEST_TIMEOUT_MILLISECONDS);
+
+  itOnce.each([
+    ["a provider that is not installed", { model: "another-model" }, { sonnet: [{ provider: "alpha", model: "m" }] }, "the provider alpha is not running"],
+    ["one that refuses to name its models", { mode: "models-refused" }, { sonnet: [{ provider: PROVIDER, model: MODEL }] }, "has not answered which models it serves"],
+  ])("tells the reason that names the provider when a model is mapped to %s", async (_what, settings, modelMap, reason) => {
+    const laid = await laidOut(settings);
+    storeModelMap(laid.home, modelMap);
+
+    const run = await laid.opencode(ASKED);
+
+    expect(run.stderr).toContain(reason);
   }, TEST_TIMEOUT_MILLISECONDS);
 
   itOnce("answers through the user's own provider though the list of models it kept is damaged", async () => {

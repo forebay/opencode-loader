@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { REPOSITORY } from "../scripts/library-build.ts";
 import { changedFiles, filesUnder, leakedFiles, realOpencodeFiles } from "../siblings/opencode-proxy/test/fixtures/real-home.js";
-import { homeWithEntry, installedLanguageHost, realPlaces, replacedInProcessEntry, setLoaderSetting, shortenedBound, type Home } from "./home.js";
+import { homeWithEntry, installedLanguageHost, realPlaces, replacedInProcessEntry, setLoaderSetting, shortenedBound, storeModelMap, type Home } from "./home.js";
 import { bundledProvider, MODEL, PROVIDER, providerManifest, SERVED } from "./provider.js";
 import { userPathEntriesUnder } from "./user-path.js";
 
@@ -551,7 +551,7 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
     const report = await loaded<{ listedAtOnce: string[]; outcome: string }>(process.execPath, [], ["gone", "claude-gone"]);
 
     expect(report.listedAtOnce).toEqual([MODEL, "claude-gone"]);
-    expect(report.outcome).toMatch(/none of its providers offers claude-gone[^]*spisor-host action opencode-loader/);
+    expect(report.outcome).toMatch(/no running provider offers a model for claude-gone[^]*spisor-host action opencode-loader/);
     expect(keptIds()).toEqual([MODEL]);
   }, RUN_TIMEOUT_MILLISECONDS);
 
@@ -578,7 +578,17 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
 
   it("answers a request for a model nobody offers though its folder unloads while it waits", async () => {
     const report = await loaded<Asked>(process.execPath, [], ["unloading"]);
-    expect(report.outcome).toContain("none of its providers offers claude-gone");
+    expect(report.outcome).toContain("no running provider offers a model for claude-gone");
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("tells the front door's reason, which names the provider, for a model mapped to one that is not installed", async () => {
+    const forget = storeModelMap(home, { sonnet: [{ provider: "alpha", model: "m" }] });
+    try {
+      const report = await loaded<Asked>(process.execPath, [], ["gone", "claude-sonnet-gone"]);
+      expect(report.outcome).toContain("the provider alpha is not running");
+    } finally {
+      forget();
+    }
   }, RUN_TIMEOUT_MILLISECONDS);
 
   it("still takes a model last used under an earlier provider id for its own, and serves or refuses it", async () => {
@@ -591,7 +601,7 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
       const report = await loaded<Record<"atOnce" | "later" | "gone", Asked>>(process.execPath, [], ["renamed", "former"]);
       expect(report.atOnce).toMatchObject({ provider: "former", outcome: SERVED });
       expect(report.later).toMatchObject({ provider: "former", outcome: SERVED });
-      expect(report.gone).toMatchObject({ provider: "former", outcome: expect.stringContaining("none of its providers offers claude-gone") as string });
+      expect(report.gone).toMatchObject({ provider: "former", outcome: expect.stringContaining("no running provider offers a model for claude-gone") as string });
     }
   }, RUN_TIMEOUT_MILLISECONDS);
 
