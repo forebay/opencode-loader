@@ -1,6 +1,6 @@
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { bundlePlugin } from "@weivel/typescript/bundle";
 import type { BoundDefinition } from "@weivel/typescript/host";
 import { describedLibrary } from "@weivel/typescript/testing";
@@ -171,6 +171,13 @@ export function shortenedBound(home: Home, name: "START_BOUND_MILLISECONDS" | "S
   const shortened = text.replace(new RegExp(`(const ${name} = )\\d+`), `$1${milliseconds}`);
   if (shortened === text) throw new Error(`${home.entry} names no other ${name}`);
   writeFileSync(home.entry, shortened);
+}
+
+/** Stores a model map in the settings of opencode-proxy, which had none stored, until the answer is called. */
+export function storeModelMap(home: Home, modelMap: object): () => void {
+  mkdirSync(dirname(home.frontDoorSettings), { recursive: true });
+  writeFileSync(home.frontDoorSettings, JSON.stringify({ routing: { modelMap } }), { flag: "wx" });
+  return () => rmSync(home.frontDoorSettings);
 }
 
 /** The installed typescript-host bundle the in-process entry loads: its folder in the home's cache. */
