@@ -351,6 +351,16 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
     expect(report).toMatchObject({ configured: "forebay", lastUsed: "forebay", ownBeforeLastUsed: "own" });
   }, RUN_TIMEOUT_MILLISECONDS);
 
+  it("follows the model the user configures while OpenCode runs, and has no model list built anew for a prompt", async () => {
+    const restore = replacedInProcessEntry(home, () => NO_HOST);
+    try {
+      const report = await loaded<object>(process.execPath, [], ["configuredWhileRunning"]);
+      expect(report).toMatchObject({ wentTo: ["own", PROVIDER_ID, "own", "free"], builds: [expect.toBeOneOf([0, 1]) as number, 0, 0, 0] });
+    } finally {
+      restore();
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
   it("has a prompt sent while the host starts go to the model that was chosen, and to none that nobody chose without a word", async () => {
     await expectCases([
       ["a free model that the app names", { by: "app 2.6.6", takes: "free" }, "free, sent"],
