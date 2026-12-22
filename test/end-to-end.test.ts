@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -30,15 +30,17 @@ const SETUP_TIMEOUT_MILLISECONDS = 600000;
 const REMOVE = { recursive: true, force: true, maxRetries: 30, retryDelay: 1000 };
 /** How long the entry waits for a host to start, which nobody but its own models' prompts waits for. */
 const START_BOUND_MILLISECONDS = 60000;
+/** How long a layer a launch started may live on after it, until it finds that nobody holds it. */
+const LAYER_BOUND_MILLISECONDS = 60000;
 const ASKED = ["run", "--title", "asked", "-m", MODEL_REFERENCE, "say hi"];
-const ASKED_THE_CONFIGURED = ["run", "--title", "asked", "say hi"];
+const ASKED_NO_MODEL = ["run", "--title", "asked", "say hi"];
 const ASKED_OWN = ["run", "--title", "asked", "-m", OWN_MODEL, "say hi"];
 
 const REAL_HOME = realpathSync(homedir());
 let realBefore: Map<string, string>;
 
 beforeAll(async () => {
-  installedOpencode();
+  await installedOpencode();
   realBefore = await realOpencodeFiles(REAL_HOME);
 }, SETUP_TIMEOUT_MILLISECONDS);
 
@@ -132,7 +134,7 @@ describe.each(OPENCODE_VERSIONS)("the entry inside OpenCode %s, in a home laid o
   it("serves a prompt that names no model through the configured one of this loader, never through another", async () => {
     const laid = await laidOut({}, { model: MODEL_REFERENCE });
 
-    const run = await laid.opencode(ASKED_THE_CONFIGURED);
+    const run = await laid.opencode(ASKED_NO_MODEL);
 
     expect(run.stdout, run.stderr).toContain(SERVED);
   }, TEST_TIMEOUT_MILLISECONDS);
@@ -146,6 +148,89 @@ describe.each(OPENCODE_VERSIONS)("the entry inside OpenCode %s, in a home laid o
     expect(run.code).toBe(0);
     await expectNothingLeft(version, home!.base);
     expect(userPathEntriesUnder(home!.base)).toEqual([]);
+  }, TEST_TIMEOUT_MILLISECONDS);
+
+  /** How long the provider takes to start, far past the moment OpenCode picks a model. */
+  const SLOW_START = { activateDelay: "15000" };
+
+  it.each([
+    ["the list of models it kept", false],
+    ["that list lost", true],
+  ])("never lets another vendor answer a prompt for the model last used, one of this loader's, though it starts slowly, with %s", async (_what, lost) => {
+    const laid = await laidOut(SLOW_START);
+    expect((await laid.opencode(ASKED)).stdout).toContain(SERVED);
+    if (lost) rmSync(join(laid.home.places.SPISOR_CACHE!, "hosts", LOADER), REMOVE);
+
+    const run = await laid.opencode(ASKED_NO_MODEL);
+
+    expect(run.stdout, run.stderr).toContain(SERVED);
+  }, TEST_TIMEOUT_MILLISECONDS);
+
+  it("refuses a prompt for the model last used, one of this loader's, once it cannot start, and lets no other vendor answer", async () => {
+    const laid = await laidOut();
+    expect((await laid.opencode(ASKED)).stdout).toContain(SERVED);
+    await setLoaderSetting(laid.home, "plugins.opencode-proxy.enabled", false);
+
+    const run = await laid.opencode(ASKED_NO_MODEL);
+
+    expect(run.stdout).not.toContain(OWN_ANSWER);
+    expect(run.stderr).toContain("plugins.opencode-proxy.enabled");
+  }, TEST_TIMEOUT_MILLISECONDS);
+
+  it("serves the first prompt ever though its provider lists its models only after seconds", async () => {
+    const laid = await laidOut({ firstAskDelay: "6000" });
+
+    const run = await laid.opencode(ASKED);
+
+    expect(run.stdout, run.stderr).toContain(SERVED);
+  }, TEST_TIMEOUT_MILLISECONDS);
+
+  it("lists the models it kept at once, before it is up", async () => {
+    const laid = await laidOut(SLOW_START);
+    expect((await laid.opencode(ASKED)).stdout).toContain(SERVED);
+
+    const listed = await laid.opencode(["models"]);
+
+    expect(listed.stdout.split(/\r?\n/)).toContain(MODEL_REFERENCE);
+  }, TEST_TIMEOUT_MILLISECONDS);
+
+  it("leaves a model of a provider that is not its own to OpenCode's error, and waits for none an unrelated agent names", async () => {
+    const laid = await laidOut({}, { model: OWN_MODEL, agents: { unrelated: { mode: "primary", model: "gone/x" } } });
+    replacedInProcessEntry(laid.home, () => HUNG);
+    const askedAt = Date.now();
+
+    const mine = await laid.opencode(ASKED_NO_MODEL);
+    const foreign = await laid.opencode(["run", "--title", "asked", "-m", "gone/x", "say hi"]);
+
+    expect(Date.now() - askedAt).toBeLessThan(START_BOUND_MILLISECONDS);
+    expect(mine.stdout, mine.stderr).toContain(OWN_ANSWER);
+    expect(foreign.stderr).toContain("Model unavailable: gone/x");
+  }, TEST_TIMEOUT_MILLISECONDS);
+
+  /** Not on Windows, where a developer's machine may run a server of its own. */
+  it.skipIf(IS_WINDOWS)("answers a turn OpenCode takes up again by itself after its server was killed, though it starts slowly", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "ocl-resumed-"));
+    const record = join(folder, "calls.log");
+    const calls = (): string[] => (existsSync(record) ? readFileSync(record, "utf8").trim().split("\n").filter((line) => line.startsWith("handled")) : []);
+    const laid = await laidOut({ ...SLOW_START, mode: "silent", record });
+    const binary = opencodeBinary(version);
+    try {
+      const first = await startedServer(binary, laid.project, laid.environment);
+      const cut = first.run(ASKED, laid.project, RUN_BOUND_MILLISECONDS);
+      await expect.poll(calls, { timeout: START_BOUND_MILLISECONDS }).toHaveLength(1);
+      await first.kill();
+      await cut;
+
+      const second = await startedServer(binary, laid.project, laid.environment);
+      try {
+        await second.run(["session", "list"], laid.project, RUN_BOUND_MILLISECONDS);
+        await expect.poll(calls, { timeout: START_BOUND_MILLISECONDS }).toHaveLength(2);
+      } finally {
+        await second.stop();
+      }
+    } finally {
+      rmSync(folder, REMOVE);
+    }
   }, TEST_TIMEOUT_MILLISECONDS);
 
   /** A private server is killed with its command, on Windows before it can take its record back. */
@@ -244,18 +329,17 @@ describe.runIf(ROOT !== undefined).each(OPENCODE_VERSIONS)("opencode-loader inst
     checkedSpisorHost(world, ["install", "--catalog", catalog, "--plugin", PROVIDER]);
 
     const state = world.environment.SPISOR_STATE!;
-    const launched = async (): Promise<string[]> => {
+    const launched = async (): Promise<void> => {
       const run = spisorHost(world, ["launch", LOADER, "--standalone", ...ASKED]);
       expect(run.stdout, run.stderr).toContain(SERVED);
       expect(run.status).toBe(0);
       await expectNothingLeft(version, world.base);
-      return runRecords(state);
     };
 
-    const left = await launched();
-    const leftByTheNext = await launched();
+    await launched();
+    await launched();
 
-    expect(leftByTheNext.filter((record) => left.includes(record))).toEqual([]);
-    expect(await liveRuns(state)).toEqual([]);
+    await expect.poll(() => liveRuns(state), { timeout: LAYER_BOUND_MILLISECONDS }).toEqual([]);
+    expect(runRecords(state)).toEqual([]);
   }, TEST_TIMEOUT_MILLISECONDS);
 });

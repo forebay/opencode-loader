@@ -1,11 +1,12 @@
 import { spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { basename, dirname, join } from "node:path";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { REPOSITORY } from "../scripts/library-build.ts";
 import { changedFiles, filesUnder, leakedFiles, realOpencodeFiles } from "../siblings/opencode-proxy/test/fixtures/real-home.js";
 import { homeWithEntry, installedLanguageHost, realPlaces, replacedInProcessEntry, setLoaderSetting, type Home } from "./home.js";
+import { bundledProvider, MODEL, PROVIDER, providerManifest, SERVED } from "./provider.js";
 import { userPathEntriesUnder } from "./user-path.js";
 
 const RUN_TIMEOUT_MILLISECONDS = 240000;
@@ -17,19 +18,21 @@ const DRIVER = "opencode-driver.mts";
 const BUN_SYSTEMS: Readonly<Record<string, string>> = { win32: "windows", darwin: "darwin", linux: "linux" };
 const BUN_ARCHITECTURES: Readonly<Record<string, string>> = { x64: "x64", arm64: "aarch64" };
 
-/** What a prompt came to: how long it was held back, and what OpenCode then does with it. */
+/** What a prompt came to: how long it took, which provider OpenCode asked, and what that said. */
 interface Asked {
   milliseconds: number;
+  provider: string;
   outcome: string;
 }
 
-/** What one project folder came to: its setup, and a prompt to the user's own provider, to ours and to no model. */
+/** What one project folder came to: its setup, what it listed at once, and prompts to several providers. */
 interface FolderReport {
   setup: number;
+  listedAtOnce: string[];
   own: Asked;
-  ours: Asked;
   typo: Asked;
-  providers: string[];
+  foreign: Asked;
+  ours: Asked;
 }
 
 /** What the driver printed, and its stderr. */
@@ -147,17 +150,18 @@ export async function startHost(options) {
 `;
 }
 
-/**
- * A start that is refused in turn: the first never answers, and the second answers a host whose front door never sets
- * up. Both count as the bundle's own does.
- */
-const HANGING_START = `export async function startHost() {
-  const hosts = (globalThis.countedHosts ??= { starts: 0, stops: 0, mostAtOnce: 0 });
+/** The bundle's own start, but for the first, which never answers, and the second, whose front door never sets up. */
+function hangingStart(original: string): string {
+  return `import { startHost as start } from ${JSON.stringify(`./${original}`)};
+const hosts = (globalThis.countedHosts ??= { starts: 0, stops: 0, mostAtOnce: 0 });
+export async function startHost(options) {
   hosts.starts += 1;
   if (hosts.starts === 1) return new Promise(() => {});
-  return { ended: new Promise(() => {}), stop: async () => void (hosts.stops += 1), service: () => () => new Promise(() => {}) };
+  if (hosts.starts === 2) return { ended: new Promise(() => {}), stop: async () => void (hosts.stops += 1), service: () => () => new Promise(() => {}) };
+  return start(options);
 }
 `;
+}
 
 /** A host whose front door says at its unload that a request still runs, until the driver ends that request. */
 const HOST_WITH_A_RUNNING_REQUEST = `export async function startHost() {
@@ -166,7 +170,8 @@ const HOST_WITH_A_RUNNING_REQUEST = `export async function startHost() {
   const finished = new Promise((resolve) => (globalThis.requestFinished = resolve));
   const frontDoor = async (context) => {
     await new Promise((resolve) => setTimeout(resolve, 200));
-    const adding = await context.provider.transform((editor) => editor.add({ info: { id: "forebay" }, models: [] }));
+    const adding = await context.provider.transform((editor) => editor.add({ info: { id: "forebay", name: "forebay" }, models: [{ id: ${JSON.stringify(MODEL)} }] }));
+    await context.session.hook("http.request", (event) => void (event.response = Response.json({ content: [{ text: "served by the host" }] })), { providerID: "forebay" });
     return async () => {
       await adding.dispose();
       return { finished };
@@ -176,21 +181,37 @@ const HOST_WITH_A_RUNNING_REQUEST = `export async function startHost() {
 }
 `;
 
-/** Expects a folder whose own provider was never held up, while a prompt to ours was answered with `refusal`. */
+/** The list the entry keeps of the models last offered. */
+function keptList(): string {
+  return join(home.places.SPISOR_CACHE!, "hosts", "opencode-loader", "opencode-models.json");
+}
+
+function keptIds(): string[] {
+  return (JSON.parse(readFileSync(keptList(), "utf8")) as { models: { id: string }[] }).models.map(({ id }) => id);
+}
+
+/** Expects a folder whose other prompts were never held up, while a prompt to ours was answered with `refusal`. */
 function expectRefused(folder: FolderReport, refusal: string): void {
-  expect(folder.setup).toBeLessThan(AT_ONCE_MILLISECONDS);
-  expect(folder.own).toEqual({ milliseconds: expect.any(Number), outcome: "sent" });
-  expect(folder.own.milliseconds).toBeLessThan(AT_ONCE_MILLISECONDS);
+  expectOthersAtOnce(folder);
   expect(folder.ours.outcome).toMatch(/^spisor did not start opencode-loader: /);
   expect(folder.ours.outcome).toContain(refusal);
-  expect(folder.typo.outcome).toBe("not listed");
 }
+
+function expectOthersAtOnce(folder: FolderReport): void {
+  expect(folder.setup).toBeLessThan(AT_ONCE_MILLISECONDS);
+  expect(folder.own).toMatchObject({ provider: "own", outcome: "sent" });
+  expect(folder.typo.outcome).toBe("not listed");
+  expect(folder.foreign.outcome).toBe("not listed");
+  for (const { milliseconds } of [folder.own, folder.typo, folder.foreign]) expect(milliseconds).toBeLessThan(AT_ONCE_MILLISECONDS);
+}
+
+beforeEach(() => rmSync(keptList(), { force: true }));
 
 beforeAll(async () => {
   realBefore = await realOpencodeFiles(REAL_HOME);
   realSpisorPlaces = await realPlaces(process.env);
   realSpisorBefore = await filesUnder(realSpisorPlaces);
-  home = await homeWithEntry();
+  home = await homeWithEntry(async (stage) => [{ manifest: providerManifest(), entry_source: await bundledProvider(join(stage, PROVIDER)), settings: {} }]);
   copyFileSync(join(REPOSITORY, "test", DRIVER), join(home.base, DRIVER));
 }, SETUP_TIMEOUT_MILLISECONDS);
 
@@ -210,41 +231,89 @@ const RUNTIMES: Array<[string, () => string, string[]]> = [
 ];
 
 describe.sequential("the entry the loader writes into OpenCode's plugins folder", () => {
-  it.each(RUNTIMES)("starts the in-process host under %s beside OpenCode and sets opencode-proxy up, which adds its provider", async (_runtime, program, programArguments) => {
-    const report = await loaded(program(), programArguments);
-    expect(report).toMatchObject({ id: "opencode-loader", providers: ["own", "forebay"], own: { outcome: "sent" }, typo: { outcome: "not listed" } });
-    expect(report.ours.outcome).toMatch(/none of its providers offers claude-test[^]*spisor-host action opencode-loader/);
-    expect(report.setup).toBeLessThan(AT_ONCE_MILLISECONDS);
-    expect(report.own.milliseconds).toBeLessThan(AT_ONCE_MILLISECONDS);
+  it.each(RUNTIMES)("starts the host under %s beside OpenCode, keeps the models it offers and lists them at once the next time", async (_runtime, program, programArguments) => {
+    const first = await loaded(program(), programArguments);
+    const second = await loaded(program(), programArguments);
+
+    expect(first.id).toBe("opencode-loader");
+    for (const report of [first, second]) {
+      expectOthersAtOnce(report);
+      expect(report.ours.outcome).toBe(SERVED);
+    }
+    expect([first.listedAtOnce, second.listedAtOnce]).toEqual([[], [MODEL]]);
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("keeps of a model nothing but what OpenCode lists of it: no key, no address", async () => {
+    await loaded(process.execPath, []);
+
+    const kept = readFileSync(keptList(), "utf8");
+    expect(Object.keys(JSON.parse(kept) as object).sort()).toEqual(["format", "models", "name", "providerID"]);
+    expect(kept).not.toMatch(/https?:|sk-ant|apiKey|settings/);
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("has OpenCode ask this loader for a prompt that names no model when the one it would pick is this loader's, and only then", async () => {
+    const report = await loaded<Record<string, string>>(process.execPath, [], ["unnamed"]);
+    expect(report).toMatchObject({ configured: "forebay", lastUsed: "forebay", ownBeforeLastUsed: "own" });
   }, RUN_TIMEOUT_MILLISECONDS);
 
   it.each(RUNTIMES)("under %s keeps one host for every project folder and reload, stops it with the last, and starts the next only then", async (_runtime, program, programArguments) => {
     const restore = replacedInProcessEntry(home, countingStart);
     try {
-      const report = await loaded<{ providers: string[][] }>(program(), programArguments, ["folders"]);
-      expect(report.providers).toEqual(Array.from({ length: 5 }, () => ["own", "forebay"]));
+      const report = await loaded<{ outcomes: string[] }>(program(), programArguments, ["folders"]);
+      expect(report.outcomes).toEqual(Array.from({ length: 5 }, () => SERVED));
       expect(report.hosts).toMatchObject({ starts: 3, stops: 3, mostAtOnce: 1 });
     } finally {
       restore();
     }
   }, RUN_TIMEOUT_MILLISECONDS);
 
-  it("holds back a prompt with no model of its own when the configured model is this loader's", async () => {
-    const report = await loaded<{ providers: string[] }>(process.execPath, [], ["configured"]);
-    expect(report.providers).toEqual(["own", "forebay"]);
+  it("starts one host though folders come and go before it is up", async () => {
+    const restore = replacedInProcessEntry(home, countingStart);
+    try {
+      const report = await loaded<{ outcome: string }>(process.execPath, [], ["quick"]);
+      expect(report.outcome).toBe(SERVED);
+      expect(report.hosts).toMatchObject({ starts: 1, stops: 0 });
+    } finally {
+      restore();
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("answers a request that waited while its folder unloaded, and asks no provider for one interrupted meanwhile", async () => {
+    const report = await loaded<{ cut: string; resumed: string; milliseconds: number }>(process.execPath, [], ["waiting"]);
+    expect(report).toMatchObject({ cut: "OpenCode ended the request", resumed: SERVED });
+    expect(report.milliseconds).toBeLessThan(AT_ONCE_MILLISECONDS);
   }, RUN_TIMEOUT_MILLISECONDS);
 
   it("keeps the host while a request runs that began before an unload, for the folder loaded again too", async () => {
     const restore = replacedInProcessEntry(home, () => HOST_WITH_A_RUNNING_REQUEST);
     try {
-      const report = await loaded<{ milliseconds: number; stopsWhileRunning: number; providersAtOnce: string[] }>(process.execPath, [], ["running"]);
-      expect(report.milliseconds).toBeLessThan(AT_ONCE_MILLISECONDS);
-      expect(report.stopsWhileRunning).toBe(0);
-      expect(report.providersAtOnce).toEqual(["own", "forebay"]);
-      expect(report.hosts).toMatchObject({ starts: 1 });
+      const report = await loaded(process.execPath, [], ["running"]);
+      expect(report).toMatchObject({ stopsWhileRunning: 0, listedAtOnce: [MODEL], outcome: "served by the host", starts: 1 });
+      expect((report as unknown as Asked).milliseconds).toBeLessThan(AT_ONCE_MILLISECONDS);
     } finally {
       restore();
     }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("refuses a kept model once its provider had its time to bring it back, and keeps it no longer", async () => {
+    await loaded(process.execPath, []);
+    const kept = JSON.parse(readFileSync(keptList(), "utf8")) as { models: { id: string }[] };
+    writeFileSync(keptList(), JSON.stringify({ ...kept, models: [...kept.models, { ...kept.models[0], id: "claude-gone" }] }));
+
+    const report = await loaded<{ listedAtOnce: string[]; outcome: string }>(process.execPath, [], ["gone", "claude-gone"]);
+
+    expect(report.listedAtOnce).toEqual([MODEL, "claude-gone"]);
+    expect(report.outcome).toMatch(/none of its providers offers claude-gone[^]*spisor-host action opencode-loader/);
+    expect(keptIds()).toEqual([MODEL]);
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it.each([
+    ["of another format", JSON.stringify({ format: 0, providerID: "forebay", name: "forebay", models: [{ id: "claude-old" }] })],
+    ["that is no JSON", "{"],
+  ])("takes no list %s", async (_what, text) => {
+    mkdirSync(dirname(keptList()), { recursive: true });
+    writeFileSync(keptList(), text);
+    expect(await loaded(process.execPath, [])).toMatchObject({ listedAtOnce: [], ours: { outcome: SERVED } });
   }, RUN_TIMEOUT_MILLISECONDS);
 
   it("answers with C's reason, naming the setting, when the front door the standard requires is disabled", async () => {
@@ -268,14 +337,17 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
     }
   }, RUN_TIMEOUT_MILLISECONDS);
 
-  it("holds no other prompt up for a start or a front door that never answers, tells it after the bound, and tries a new folder afresh", async () => {
-    const restore = replacedInProcessEntry(home, () => HANGING_START);
+  it("tells of a start and of a front door that never answer after the bound, holding up nothing else, and serves once a later start does", async () => {
+    const restore = replacedInProcessEntry(home, hangingStart);
     try {
-      const report = await loaded<{ first: FolderReport; second: FolderReport }>(process.execPath, [], ["hung"]);
-      expectRefused(report.first, "the host did not start within 60 seconds");
-      expect(report.first.ours.milliseconds).toBeGreaterThan(START_BOUND_MILLISECONDS - AT_ONCE_MILLISECONDS);
-      expectRefused(report.second, "opencode-proxy did not set up within 60 seconds");
-      expect(report.hosts).toMatchObject({ starts: 2 });
+      const { outcomes } = await loaded<{ outcomes: { own: number; milliseconds: number; outcome: string }[] }>(process.execPath, [], ["again", "3"]);
+      expect(outcomes.map(({ outcome }) => outcome)).toEqual([
+        expect.stringContaining("the host did not start within 60 seconds"),
+        expect.stringContaining("opencode-proxy did not set up within 60 seconds"),
+        SERVED,
+      ]);
+      expect(outcomes[0]!.milliseconds).toBeGreaterThan(START_BOUND_MILLISECONDS - AT_ONCE_MILLISECONDS);
+      for (const { own } of outcomes) expect(own).toBeLessThan(AT_ONCE_MILLISECONDS);
     } finally {
       restore();
     }
