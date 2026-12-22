@@ -1,5 +1,6 @@
 // Loads the entry as OpenCode's server does and plays the scenario it is given, printing what the entry did.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 type Unload = () => Promise<void>;
@@ -17,12 +18,33 @@ interface ProviderInfo {
   id: string;
   package: string;
   activation?: string;
-  settings?: { baseURL?: string };
+  settings?: { baseURL?: string; apiKey?: string };
 }
 
 interface Listed {
   provider: ProviderInfo;
   models: Map<string, { id: string }>;
+}
+
+/** The user's model, one of OpenCode's own, or one of this loader's, under its id or one that only the host knows. */
+type Named = "own" | "free" | "another free" | "ours" | "unknown";
+
+/** A session's first prompt and what stood before it. */
+interface Case {
+  /** Who sends it, by the shapes OpenCode 2.5.1 and 2.6.6 were seen to send. */
+  by: keyof typeof SHAPES;
+  /** The model it names, or none, so that OpenCode picks one. */
+  takes?: Named;
+  /** What OpenCode's configuration names, and the session last used in the folder. */
+  configured?: Named;
+  lastUsed?: Named;
+  /** The models the user picked in OpenCode's terminal, the newest first, and whether that was before its server ran. */
+  picked?: Named[];
+  pickedBefore?: boolean;
+  /** Whether the user connected an account to the provider of OpenCode's own, or configured a key for it. */
+  account?: "connected" | "configured";
+  /** The case follows the one before in another session, with what the user was told there. */
+  follows?: boolean;
 }
 
 type Hook = (event: Record<string, unknown>) => unknown;
@@ -33,6 +55,20 @@ const OWN: ModelRef = { providerID: "own", id: "m" };
 const OURS: ModelRef = { providerID: "forebay", id: "claude-sonnet-4-5" };
 /** A model of a provider OpenCode brings itself, which its terminal takes when it lists none the user chose. */
 const FREE: ModelRef = { providerID: "free", id: "f" };
+const ANOTHER_FREE: ModelRef = { providerID: "free", id: "g" };
+const NAMED: Record<Named, ModelRef> = { own: OWN, free: FREE, "another free": ANOTHER_FREE, ours: OURS, unknown: { providerID: "only-the-host-knows", id: "m" } };
+const TEXT = "hi";
+const EMPTY = { files: [], agents: [] };
+const SHAPES = {
+  terminal: () => ({ prompt: { text: TEXT, ...EMPTY } }),
+  "app 2.5.1": ({ providerID, id }: ModelRef) => ({ prompt: { text: TEXT, ...EMPTY, skills: [] }, metadata: { displayText: TEXT, comments: [], attachments: [], agent: "build", model: { modelID: id, providerID } } }),
+  "app 2.6.6": ({ providerID, id }: ModelRef) => ({ prompt: { text: TEXT }, metadata: { agent: "build", model: { providerID, modelID: id } } }),
+  "app 2.5.1's command": () => ({ prompt: { text: TEXT, ...EMPTY, skills: [] } }),
+  "app 2.6.6's command": () => ({ prompt: { text: TEXT } }),
+  run: () => ({ prompt: { text: TEXT, files: [] } }),
+};
+/** Under which key the entry keeps what the user was told, which a case that follows no other starts without. */
+const TOLD_KEY = "told-while-down";
 const CLIENT = "@opencode/ai/providers/anthropic-compatible";
 
 /** What OpenCode keeps for the plugin beside its sessions, in a file so that the next run finds it. */
@@ -70,6 +106,8 @@ class Folder {
   configured: ModelRef | undefined;
   lastUsed: ModelRef | undefined;
   agents: { id: string; mode: string; model?: ModelRef }[] = [{ id: "build", mode: "primary" }];
+  /** Whether the user connected an account to OpenCode's own provider, or configured a key of theirs for it. */
+  account: Case["account"];
   sessionsFail = false;
   unload: Unload = async () => undefined;
 
@@ -111,14 +149,13 @@ class Folder {
     return { milliseconds: Date.now() - askedAt, provider: chosen.providerID, outcome: answer };
   }
 
-  /** Sends a session's first prompt as OpenCode's terminal or its desktop app does, which names the model it took by itself. */
-  async askedWithTaken(by: "terminal" | "app"): Promise<{ provider: string; outcome: string }> {
-    this.#session = { id: SESSION, model: FREE };
-    const event = by === "terminal" ? { prompt: { text: "hi", agents: [] } } : { prompt: { text: "hi" }, metadata: { model: { providerID: FREE.providerID, modelID: FREE.id } } };
-    for (const hook of this.#hooksOf("prompt")) await hook.run({ sessionID: SESSION, ...event });
-    const { model } = this.#session;
-    this.#answers.push({ type: "assistant", model: model! });
-    return { provider: model!.providerID, outcome: this.#lists(model!) ? await this.requested(model!) : "not listed" };
+  /** Sends a session's first prompt as the program `by` does, naming `taken` or, for none, having OpenCode pick. */
+  async askedBy(by: Case["by"], taken?: ModelRef): Promise<{ provider: string; outcome: string }> {
+    this.#session = { id: SESSION, ...(taken === undefined ? {} : { model: taken }) };
+    for (const hook of this.#hooksOf("prompt")) await hook.run({ sessionID: SESSION, ...SHAPES[by](taken ?? FREE) });
+    const model = this.#session.model ?? [this.configured, this.lastUsed].find((each) => each !== undefined && this.#lists(each)) ?? FREE;
+    this.#answers.push({ type: "assistant", model });
+    return { provider: model.providerID, outcome: this.#lists(model) ? await this.requested(model) : "not listed" };
   }
 
   /** Sends a request for `model`, as a turn OpenCode takes up by itself does, with no prompt before it. */
@@ -153,9 +190,10 @@ class Folder {
   #rebuilt(): void {
     const registry = new Map<string, Listed>();
     const add = ({ info, models }: { info: ProviderInfo; models: { id: string }[] }): void => void registry.set(info.id, { provider: info, models: new Map(models.map((model) => [model.id, model])) });
-    add({ info: { id: FREE.providerID, package: CLIENT, activation: "enabled", settings: { baseURL: "https://free.invalid/v1" } }, models: [FREE] });
+    add({ info: { id: FREE.providerID, package: CLIENT, activation: "enabled", settings: { baseURL: "https://free.invalid/v1" } }, models: [FREE, ANOTHER_FREE] });
     const editor = { add, get: (id: string) => registry.get(id), list: () => [...registry.values()] };
     for (const transform of this.#earlyTransforms) transform(editor);
+    if (this.#isLoaded && this.account === "configured") add({ info: { ...registry.get(FREE.providerID)!.provider, settings: { ...registry.get(FREE.providerID)!.provider.settings, apiKey: "of-the-user" } }, models: [FREE] });
     for (const id of this.#isLoaded ? this.#configuredProviders : []) {
       const models = [...(registry.get(id)?.models.values() ?? []), OWN];
       add({ info: { id, package: CLIENT, settings: { baseURL: `https://${id}.of-the-user.invalid/v1` } }, models });
@@ -192,7 +230,7 @@ class Folder {
         set: async (key: string, value: unknown) => store({ [key]: value }),
         remove: async (key: string) => store({ [key]: undefined }),
       },
-      integration: { connection: { active: async () => undefined } },
+      integration: { connection: { active: async (id: string) => (this.account === "connected" && id === FREE.providerID ? { type: "env", name: "KEY" } : undefined) } },
       agent: { list: async () => ({ data: this.agents }) },
       session: {
         get: async () => this.#session,
@@ -232,6 +270,14 @@ function countedHosts(): { starts: number; stops: number; stopRequests?: number 
   return (globalThis as { countedHosts?: { starts: number; stops: number; stopRequests?: number } }).countedHosts!;
 }
 
+/** Writes the models the user picked in OpenCode's terminal as that keeps them. */
+function pick(models: readonly Named[], before: boolean): void {
+  const directory = join(process.env.XDG_STATE_HOME!, "opencode");
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, "model.json"), JSON.stringify({ recent: models.map((name) => ({ providerID: NAMED[name].providerID, modelID: NAMED[name].id })) }));
+  if (before) utimesSync(join(directory, "model.json"), new Date(0), new Date(0));
+}
+
 async function until(condition: () => boolean): Promise<void> {
   while (!condition()) await new Promise((resolve) => setTimeout(resolve, 1));
 }
@@ -267,24 +313,27 @@ const scenarios: Record<string, () => Promise<object>> = {
     const ownBeforeLastUsed = await of((folder) => Object.assign(folder, { configured: OWN, lastUsed: OURS }));
     return { configured, lastUsed, ownBeforeLastUsed };
   },
-  /** First prompts whose model OpenCode's terminal or app, the one `given`, took by itself while the host starts. */
-  async taken() {
-    const of = async (set: Partial<Folder>): Promise<object> => {
-      const folder = Object.assign(await Folder.of(await loaded()), set);
-      const outcome = await folder.askedWithTaken(given as "terminal" | "app");
+  /** The cases `given`, each in a folder that was just loaded, in one server. */
+  async cases() {
+    const answers = [];
+    const modelOf = (name?: Named): ModelRef | undefined => (name === undefined ? undefined : NAMED[name]);
+    for (const { by, takes, configured, lastUsed, picked = [], pickedBefore = false, account, follows = false } of JSON.parse(given!) as Case[]) {
+      if (!follows) store({ [TOLD_KEY]: undefined });
+      pick(picked, pickedBefore);
+      const folder = Object.assign(await Folder.of(await loaded()), { configured: modelOf(configured), lastUsed: modelOf(lastUsed), account });
+      const { answer, milliseconds } = await timed(() => folder.askedBy(by, modelOf(takes)));
+      answers.push({ ...answer, milliseconds });
       await folder.unload();
-      return outcome;
-    };
-    const none = await of({});
-    return { none, ours: await of({ configured: OURS }), own: await of({ configured: OWN }), lastUsed: await of({ lastUsed: OURS }), noneAfterUse: await of({}) };
+    }
+    return { answers };
   },
   /** One session's prompts whose model nobody chose, to a host that does not come: at first, at once after, and later. */
   async sentAgain() {
     const folder = await Folder.of(await loaded());
-    const first = await folder.askedWithTaken("app");
-    const atOnce = await folder.askedWithTaken("app");
+    const first = await folder.askedBy("terminal", FREE);
+    const atOnce = await folder.askedBy("terminal", FREE);
     await new Promise((resolve) => setTimeout(resolve, Number(given)));
-    return { outcomes: [first, atOnce, await folder.askedWithTaken("app")].map(({ outcome }) => outcome) };
+    return { outcomes: [first, atOnce, await folder.askedBy("terminal", FREE)].map(({ outcome }) => outcome) };
   },
   /** Two folders at once, then a reload of one, all unloaded, and a folder loaded while the host of another still stops. */
   async folders() {

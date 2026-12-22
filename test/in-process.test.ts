@@ -238,6 +238,41 @@ function expectOthersAtOnce(folder: FolderReport): void {
   for (const { milliseconds } of [folder.own, folder.typo, folder.foreign]) expect(milliseconds).toBeLessThan(AT_ONCE_MILLISECONDS);
 }
 
+const NO_HOST = 'export function startHost() {\n  throw new Error("no host today");\n}\n';
+
+/** A host whose front door sets up and has no model to offer. */
+const HOST_WITHOUT_MODELS = `export async function startHost() {
+  const frontDoor = async (context) => {
+    await context.provider.transform((editor) => editor.add({ info: { id: "forebay", name: "forebay", settings: { baseURL: "https://host.invalid/v1" } }, models: [] }));
+    return async () => undefined;
+  };
+  return { ended: new Promise(() => {}), stop: async () => undefined, service: () => frontDoor };
+}
+`;
+
+/** What a case is, how the driver plays it, and what it comes to: who was asked and what that said, or the refusal. */
+type NamedCase = [string, object, string];
+
+/** First prompts to a model of the user's own provider that the desktop app names, which its user may have picked there. */
+const THEIRS_FROM_THE_APP: NamedCase[] = ["app 2.5.1", "app 2.6.6", "app 2.5.1's command", "app 2.6.6's command"].flatMap((by): NamedCase[] => [
+  [`the user's model from the ${by}, the configured one being ours`, { by, takes: "own", configured: "ours" }, "own, sent"],
+  [`the user's model from the ${by}, ours being used last and in the terminal`, { by, takes: "own", lastUsed: "ours", picked: ["ours"] }, "own, sent"],
+]);
+
+function comeTo({ provider, outcome }: { provider: string; outcome: string }): string {
+  const took = /^OpenCode took \S+ by itself (while opencode-loader (?:started|does not run))/.exec(outcome);
+  if (took !== null) return `refused: took it ${took[1]}`;
+  if (outcome === SERVED) return `${provider}, served`;
+  return `${provider}, ${outcome.includes("no host today") ? "no host today" : outcome}`;
+}
+
+/** Plays the cases one after another in one server and expects of each what it names, no other vendor's models being held. */
+async function expectCases(cases: readonly NamedCase[]): Promise<void> {
+  const { answers } = await loaded<{ answers: Asked[] }>(process.execPath, [], ["cases", JSON.stringify(cases.map(([, given]) => given))]);
+  expect(cases.map(([what], nth) => [what, comeTo(answers[nth]!)])).toEqual(cases.map(([what, , outcome]) => [what, outcome]));
+  for (const { provider, milliseconds } of answers) if (provider !== PROVIDER_ID) expect(milliseconds).toBeLessThan(AT_ONCE_MILLISECONDS);
+}
+
 beforeEach(() => rmSync(storage(), { force: true }));
 
 beforeAll(async () => {
@@ -291,32 +326,117 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
     expect(report).toMatchObject({ configured: "forebay", lastUsed: "forebay", ownBeforeLastUsed: "own" });
   }, RUN_TIMEOUT_MILLISECONDS);
 
-  it.each([
-    ["terminal", { provider: "free", outcome: "sent" }, "sent"],
-    ["app", { provider: PROVIDER_ID, outcome: SERVED }, expect.stringContaining("took free/f by itself while opencode-loader started")],
-  ])("moves a first prompt to the model the user chose when OpenCode's %s took another while the host started", async (program, afterLastUse, unknown) => {
-    const report = await loaded<Record<string, Asked>>(process.execPath, [], ["taken", program]);
-    expect(report.ours).toEqual({ provider: PROVIDER_ID, outcome: SERVED });
-    expect(report.own).toEqual({ provider: "own", outcome: "sent" });
-    expect(report.none).toEqual({ provider: "free", outcome: "sent" });
-    expect(report.lastUsed).toEqual(afterLastUse);
-    expect(report.noneAfterUse).toEqual({ provider: "free", outcome: unknown });
+  it("has a prompt sent while the host starts go to the model that was chosen, and to none that nobody chose without a word", async () => {
+    await expectCases([
+      ["a free model that the app names", { by: "app 2.6.6", takes: "free" }, "free, sent"],
+      ["one, once this loader was used", { by: "app 2.6.6", takes: "free" }, "refused: took it while opencode-loader started"],
+      ["a model of ours that the app names", { by: "app 2.6.6", takes: "ours" }, "forebay, served"],
+      ["one, the configured model being ours", { by: "app 2.5.1", takes: "free", configured: "ours" }, "refused: took it while opencode-loader started"],
+      ["one, the configured model being the user's", { by: "app 2.6.6", takes: "free", configured: "own" }, "free, sent"],
+      ["one that was used last", { by: "app 2.5.1", takes: "free", lastUsed: "free" }, "free, sent"],
+      ["one of a connected account", { by: "app 2.6.6", takes: "free", account: "connected" }, "free, sent"],
+      ["one the user configured a key for", { by: "app 2.6.6", takes: "free", account: "configured" }, "free, sent"],
+      ...THEIRS_FROM_THE_APP,
+      ["a free model the terminal took", { by: "terminal", takes: "free" }, "free, sent"],
+      ["one, the configured model being ours", { by: "terminal", takes: "free", configured: "ours" }, "forebay, served"],
+      ["one, the configured model being the user's", { by: "terminal", takes: "free", configured: "own" }, "own, sent"],
+      ["one picked in this server's time", { by: "terminal", takes: "free", configured: "ours", picked: ["free"] }, "free, sent"],
+      ["one picked before", { by: "terminal", takes: "free", configured: "ours", picked: ["free"], pickedBefore: true }, "forebay, served"],
+      ["the user's model the terminal took", { by: "terminal", takes: "own", configured: "ours" }, "forebay, served"],
+      ["the user's model that was picked before", { by: "terminal", takes: "own", configured: "ours", picked: ["ours", "own"], pickedBefore: true }, "own, sent"],
+      ["the user's model, the configured one being nobody's", { by: "terminal", takes: "own", configured: "unknown" }, "own, sent"],
+      ["a model named to run", { by: "run", takes: "free", configured: "ours" }, "free, sent"],
+      ["none named to run, ours being used last", { by: "run", lastUsed: "ours" }, "forebay, served"],
+      ["none named to run", { by: "run" }, "free, sent"],
+    ]);
   }, RUN_TIMEOUT_MILLISECONDS);
 
-  it("refuses a first prompt whose model nobody chose when the host does not come", async () => {
-    const restore = replacedInProcessEntry(home, () => 'export function startHost() {\n  throw new Error("no host today");\n}\n');
+  it("holds no model the user picked when the host does not come, and tells once of one that nobody chose", async () => {
+    const restore = replacedInProcessEntry(home, () => NO_HOST);
     try {
-      const report = await loaded<Record<string, Asked>>(process.execPath, [], ["taken", "app"]);
-      expect(report.ours).toMatchObject({ provider: PROVIDER_ID, outcome: expect.stringContaining("no host today") as string });
-      expect(report.own).toEqual({ provider: "own", outcome: "sent" });
-      expect(report.none).toMatchObject({ provider: "free", outcome: expect.stringMatching(/took free\/f by itself[^]*no host today/) as string });
+      await expectCases([
+        ...THEIRS_FROM_THE_APP,
+        ["a free model that the app names", { by: "app 2.6.6", takes: "free" }, "refused: took it while opencode-loader does not run"],
+        ["one, the configured model being the user's", { by: "app 2.6.6", takes: "free", configured: "own" }, "free, sent"],
+        ["a free model that the app names", { by: "app 2.5.1", takes: "free" }, "refused: took it while opencode-loader does not run"],
+        ["one in the next session", { by: "app 2.6.6", takes: "free", follows: true }, "free, sent"],
+        ["another of the same vendor's in the terminal", { by: "terminal", takes: "another free", follows: true }, "free, sent"],
+        ["one after the configured model changed", { by: "terminal", takes: "free", configured: "unknown", follows: true }, "refused: took it while opencode-loader does not run"],
+        ["a free model the terminal took", { by: "terminal", takes: "free" }, "refused: took it while opencode-loader does not run"],
+        ["one picked before", { by: "terminal", takes: "free", picked: ["free"], pickedBefore: true }, "free, sent"],
+        ["one, the configured model being ours", { by: "terminal", takes: "free", configured: "ours" }, "forebay, no host today"],
+        ["one of a connected account", { by: "terminal", takes: "free", account: "connected" }, "free, sent"],
+        ["none named to run", { by: "run" }, "refused: took it while opencode-loader does not run"],
+        ["none named to run again", { by: "run", follows: true }, "free, sent"],
+      ]);
     } finally {
       restore();
     }
   }, RUN_TIMEOUT_MILLISECONDS);
 
+  it("holds up no model of the user's for a start that never ends", async () => {
+    const restore = replacedInProcessEntry(home, () => "export function startHost() {\n  return new Promise(() => {});\n}\n");
+    try {
+      await expectCases([
+        ...THEIRS_FROM_THE_APP,
+        ["the user's model that the app names, the configured one being nobody's", { by: "app 2.6.6", takes: "own", configured: "unknown" }, "own, sent"],
+        ["the user's model the terminal took", { by: "terminal", takes: "own" }, "own, sent"],
+        ["the user's model that was picked before, the configured one being nobody's", { by: "terminal", takes: "own", configured: "unknown", picked: ["own"], pickedBefore: true }, "own, sent"],
+        ["a model named to run that nobody has", { by: "run", takes: "unknown" }, "only-the-host-knows, not listed"],
+      ]);
+    } finally {
+      restore();
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("leaves every model alone while none of its providers offers one", async () => {
+    const restore = replacedInProcessEntry(home, () => HOST_WITHOUT_MODELS);
+    try {
+      await expectCases([
+        ...THEIRS_FROM_THE_APP.filter(([, given]) => !("configured" in given)),
+        ["a free model that the app names", { by: "app 2.6.6", takes: "free" }, "free, sent"],
+        ["a free model the terminal took", { by: "terminal", takes: "free" }, "free, sent"],
+        ["the user's model that the app names, the configured one being ours", { by: "app 2.6.6", takes: "own", configured: "ours" }, "own, sent"],
+      ]);
+    } finally {
+      restore();
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("holds nothing while the user has this loader's front door disabled", async () => {
+    await setLoaderSetting(home, "plugins.opencode-proxy.enabled", false);
+    try {
+      await expectCases([
+        ...THEIRS_FROM_THE_APP,
+        ["a free model that the app names", { by: "app 2.6.6", takes: "free" }, "free, sent"],
+        ["a free model the terminal took", { by: "terminal", takes: "free" }, "free, sent"],
+        ["none named to run", { by: "run" }, "free, sent"],
+      ]);
+    } finally {
+      await setLoaderSetting(home, "plugins.opencode-proxy.enabled", true);
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("tells again of a model nobody chose once the host ran in between, but not in every new server", async () => {
+    const untold: NamedCase = ["a free model the terminal took", { by: "terminal", takes: "free", follows: true }, "refused: took it while opencode-loader does not run"];
+    const restore = replacedInProcessEntry(home, () => NO_HOST);
+    try {
+      await expectCases([untold]);
+      await expectCases([[untold[0], untold[1], "free, sent"]]);
+    } finally {
+      restore();
+    }
+    await expectCases([["a model of ours", { by: "terminal", takes: "ours", follows: true }, "forebay, served"]]);
+    const restoreAgain = replacedInProcessEntry(home, () => NO_HOST);
+    try {
+      await expectCases([untold]);
+    } finally {
+      restoreAgain();
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
   it("takes a prompt sent again for a yes to the model nobody chose only once its refusal can have been read", async () => {
-    const restore = replacedInProcessEntry(home, () => 'export function startHost() {\n  throw new Error("no host today");\n}\n');
+    const restore = replacedInProcessEntry(home, () => NO_HOST);
     try {
       const { outcomes } = await loaded<{ outcomes: string[] }>(process.execPath, [], ["sentAgain", "3500"]);
       const refusal = expect.stringContaining("by sending the prompt again") as string;

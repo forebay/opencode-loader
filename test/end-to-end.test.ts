@@ -23,6 +23,7 @@ import { endToEndRoot, liesUnderOnWindows } from "./end-to-end-gate.js";
 import { homeWithEntry, liveRuns, LOADER, recordRunHere, replacedInProcessEntry, runRecords, setLoaderSetting, shortenedBound, type Home } from "./home.js";
 import { bundledProvider, MODEL, MODEL_REFERENCE, PROVIDER, providerManifest, SERVED } from "./provider.js";
 import { openedTerminal, recentIn, type Terminal } from "./terminal.js";
+import { APP_PROMPTS, desktopApp } from "./desktop-app.js";
 import { userPathEntriesUnder } from "./user-path.js";
 import { witnessIn, type Witness } from "./witness.js";
 
@@ -310,6 +311,43 @@ export async function startHost(options) {
       expect(laid.asked()).toEqual(["own"]);
     }, TEST_TIMEOUT_MILLISECONDS);
   });
+
+  describe.runIf(IS_LINUX)("typed into its terminal, no model being chosen", () => {
+    it("is refused once while the host does not come, not in every new terminal", async () => {
+      const laid = await firstStart(() => HUNG);
+
+      const refused = await typedAtOnce(laid, [], (terminal) => laid.asked().length > 0 || terminal.written().includes("by itself"));
+      const askedAtFirst = laid.asked();
+      await typedAtOnce(laid, [], (terminal) => laid.asked().length > 0 || terminal.written().includes("by itself"));
+
+      expect(refused).toContain("by itself");
+      expect(askedAtFirst).toEqual([]);
+      expect(laid.asked()).toEqual(["opencode"]);
+    }, TEST_TIMEOUT_MILLISECONDS);
+
+    it("is not held while the user has opencode-proxy disabled", async () => {
+      const laid = await firstStart((original) => `export { startHost } from ${JSON.stringify(`./${original}`)};\n`);
+      await setLoaderSetting(laid.home, "plugins.opencode-proxy.enabled", false);
+
+      await typedAtOnce(laid, [], (terminal) => laid.asked().length > 0 || terminal.written().includes("by itself"));
+
+      expect(laid.asked()).toEqual(["opencode"]);
+    }, TEST_TIMEOUT_MILLISECONDS);
+  });
+
+  /** Not on Windows, where a developer's machine may run a server of its own. */
+  it.skipIf(IS_WINDOWS)("lets every prompt of the desktop app go to the user's model it names, the configured one being ours and the host not coming", async () => {
+    const laid = await firstStart(() => HUNG, { model: MODEL_REFERENCE });
+    const server = await startedServer(opencodeBinary(version), laid.project, laid.environment);
+    try {
+      for (const [nth, send] of APP_PROMPTS.entries()) {
+        await send(await desktopApp(laid.environment, laid.project));
+        await expect.poll(() => laid.asked(), { timeout: 60000 }).toEqual(Array.from({ length: nth + 1 }, () => "own"));
+      }
+    } finally {
+      await server.stop();
+    }
+  }, TEST_TIMEOUT_MILLISECONDS);
 
   itOnce("lists the models it kept at once, before it is up", async () => {
     const laid = await laidOut();
