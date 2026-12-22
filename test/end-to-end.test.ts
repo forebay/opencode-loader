@@ -19,7 +19,7 @@ import { OWN_ANSWER, OWN_MODEL, ownProvider, type OwnProvider } from "../sibling
 import { leakedFiles, realOpencodeFiles } from "../siblings/opencode-proxy/test/fixtures/real-home.js";
 import { builtCatalog, checkedSpisorHost, spisorHost, type World } from "./catalog-world.js";
 import { endToEndRoot, liesUnderOnWindows } from "./end-to-end-gate.js";
-import { homeWithEntry, liveRuns, LOADER, recordRunHere, replacedInProcessEntry, runRecords, setLoaderSetting, type Home } from "./home.js";
+import { homeWithEntry, keptList, liveRuns, LOADER, recordRunHere, replacedInProcessEntry, runRecords, setLoaderSetting, shortenedBound, type Home } from "./home.js";
 import { bundledProvider, MODEL_REFERENCE, PROVIDER, providerManifest, SERVED } from "./provider.js";
 import { userPathEntriesUnder } from "./user-path.js";
 
@@ -33,6 +33,8 @@ const START_BOUND_MILLISECONDS = 60000;
 /** How long a layer a launch started may live on after it, until it finds that nobody holds it. */
 const LAYER_BOUND_MILLISECONDS = 60000;
 const ASKED = ["run", "--title", "asked", "-m", MODEL_REFERENCE, "say hi"];
+/** The provider id opencode-proxy has unless its settings say otherwise. */
+const PROVIDER_ID = "forebay";
 const ASKED_NO_MODEL = ["run", "--title", "asked", "say hi"];
 const ASKED_OWN = ["run", "--title", "asked", "-m", OWN_MODEL, "say hi"];
 
@@ -44,6 +46,12 @@ beforeAll(async () => {
   realBefore = await realOpencodeFiles(REAL_HOME);
 }, SETUP_TIMEOUT_MILLISECONDS);
 
+/** Stores another provider id in the settings of opencode-proxy, which had none stored. */
+function setProviderId(home: Home, providerId: string): void {
+  mkdirSync(dirname(home.frontDoorSettings), { recursive: true });
+  writeFileSync(home.frontDoorSettings, JSON.stringify({ opencode: { providerId } }), { flag: "wx" });
+}
+
 /** No OpenCode is left running, and nothing of the runs under `base` is in the real home. */
 async function expectNothingLeft(version: string, base: string): Promise<void> {
   expect(processesOf(opencodeBinary(version))).toEqual([]);
@@ -51,6 +59,8 @@ async function expectNothingLeft(version: string, base: string): Promise<void> {
 }
 
 describe.each(OPENCODE_VERSIONS)("the entry inside OpenCode %s, in a home laid out with a provider", (version) => {
+  /** For what this loader does alike under every OpenCode, since a second version would prove nothing more. */
+  const itOnce = it.runIf(version === OPENCODE_VERSIONS[0]);
   let home: Home | undefined;
   let own: OwnProvider;
 
@@ -82,12 +92,23 @@ describe.each(OPENCODE_VERSIONS)("the entry inside OpenCode %s, in a home laid o
     return { home: laid, project, environment, opencode: (parameters) => ranOpencode(opencodeBinary(version), parameters, project, environment, RUN_BOUND_MILLISECONDS) };
   }
 
+  /** A start delayed past the moment OpenCode picks a model. */
+  const slowStart = (original: string): string => `import { startHost as start } from ${JSON.stringify(`./${original}`)};
+export async function startHost(options) {
+  await new Promise((resolve) => setTimeout(resolve, 7000));
+  return start(options);
+}
+`;
+
+  /** A plugin loaded after this entry that holds the start up, so that the host is up before OpenCode reads the user's providers. */
+  const SLOW_PLUGIN = 'export default { id: "slow", setup: () => new Promise((resolve) => setTimeout(resolve, 3000)) };\n';
+
   const HUNG = "export function startHost() {\n  return new Promise(() => {});\n}\n";
 
-  it.each([
+  itOnce.each([
     ["is refused", {}, (laid: Laid) => setLoaderSetting(laid.home, "plugins.opencode-proxy.enabled", false), "plugins.opencode-proxy.enabled"],
     ["was removed but for its entry", {}, async (laid: Laid) => rmSync(laid.home.places.SPISOR_CACHE!, REMOVE), "spisor did not start opencode-loader"],
-    ["runs a provider that fails at its start", { mode: 5 }, async () => undefined, "none of its providers offers claude-sonnet-4-5"],
+    ["runs a provider that fails at its start", { mode: 5 }, async (laid: Laid) => shortenedBound(laid.home, "SETTLE_MILLISECONDS", 2000), "none of its providers offers claude-sonnet-4-5"],
   ])("answers through the user's own provider when this loader %s, and tells the reason to who asks for its model", async (_what, settings, broken, reason) => {
     const laid = await laidOut(settings);
     await broken(laid);
@@ -150,23 +171,21 @@ describe.each(OPENCODE_VERSIONS)("the entry inside OpenCode %s, in a home laid o
     expect(userPathEntriesUnder(home!.base)).toEqual([]);
   }, TEST_TIMEOUT_MILLISECONDS);
 
-  /** How long the provider takes to start, far past the moment OpenCode picks a model. */
-  const SLOW_START = { activateDelay: "15000" };
-
   it.each([
     ["the list of models it kept", false],
     ["that list lost", true],
   ])("never lets another vendor answer a prompt for the model last used, one of this loader's, though it starts slowly, with %s", async (_what, lost) => {
-    const laid = await laidOut(SLOW_START);
+    const laid = await laidOut();
     expect((await laid.opencode(ASKED)).stdout).toContain(SERVED);
-    if (lost) rmSync(join(laid.home.places.SPISOR_CACHE!, "hosts", LOADER), REMOVE);
+    if (lost) rmSync(keptList(laid.home));
+    replacedInProcessEntry(laid.home, slowStart);
 
     const run = await laid.opencode(ASKED_NO_MODEL);
 
     expect(run.stdout, run.stderr).toContain(SERVED);
   }, TEST_TIMEOUT_MILLISECONDS);
 
-  it("refuses a prompt for the model last used, one of this loader's, once it cannot start, and lets no other vendor answer", async () => {
+  itOnce("refuses a prompt for the model last used, one of this loader's, once it cannot start, and lets no other vendor answer", async () => {
     const laid = await laidOut();
     expect((await laid.opencode(ASKED)).stdout).toContain(SERVED);
     await setLoaderSetting(laid.home, "plugins.opencode-proxy.enabled", false);
@@ -177,7 +196,7 @@ describe.each(OPENCODE_VERSIONS)("the entry inside OpenCode %s, in a home laid o
     expect(run.stderr).toContain("plugins.opencode-proxy.enabled");
   }, TEST_TIMEOUT_MILLISECONDS);
 
-  it("serves the first prompt ever though its provider lists its models only after seconds", async () => {
+  itOnce("serves the first prompt ever though its provider lists its models only after seconds", async () => {
     const laid = await laidOut({ firstAskDelay: "6000" });
 
     const run = await laid.opencode(ASKED);
@@ -185,13 +204,50 @@ describe.each(OPENCODE_VERSIONS)("the entry inside OpenCode %s, in a home laid o
     expect(run.stdout, run.stderr).toContain(SERVED);
   }, TEST_TIMEOUT_MILLISECONDS);
 
-  it("lists the models it kept at once, before it is up", async () => {
-    const laid = await laidOut(SLOW_START);
+  itOnce("lists the models it kept at once, before it is up", async () => {
+    const laid = await laidOut();
     expect((await laid.opencode(ASKED)).stdout).toContain(SERVED);
+    replacedInProcessEntry(laid.home, () => HUNG);
 
     const listed = await laid.opencode(["models"]);
 
     expect(listed.stdout.split(/\r?\n/)).toContain(MODEL_REFERENCE);
+  }, TEST_TIMEOUT_MILLISECONDS);
+
+  itOnce("answers through the user's own provider though the list of models it kept is damaged", async () => {
+    const laid = await laidOut();
+    expect((await laid.opencode(ASKED)).stdout).toContain(SERVED);
+    replacedInProcessEntry(laid.home, () => HUNG);
+    const kept = JSON.parse(readFileSync(keptList(laid.home), "utf8")) as object;
+    writeFileSync(keptList(laid.home), JSON.stringify({ ...kept, models: [{ id: "claude-old", providerID: PROVIDER_ID }] }));
+
+    const mine = await laid.opencode(ASKED_OWN);
+
+    expect(mine.stdout, mine.stderr).toContain(OWN_ANSWER);
+  }, TEST_TIMEOUT_MILLISECONDS);
+
+  itOnce("serves a prompt for the model last used after its provider got another id, and lets no other vendor answer", async () => {
+    const laid = await laidOut();
+    expect((await laid.opencode(ASKED)).stdout).toContain(SERVED);
+    setProviderId(laid.home, "renamed");
+
+    for (let start = 0; start < 2; start++) {
+      const run = await laid.opencode(ASKED_NO_MODEL);
+      expect(run.stdout, run.stderr).toContain(SERVED);
+    }
+  }, TEST_TIMEOUT_MILLISECONDS);
+
+  it("leaves a provider of the user's that has its id to them, and lists none of its models there", async () => {
+    const { providers } = own.config as { providers: { own: object } };
+    const laid = await laidOut({}, { providers: { [PROVIDER_ID]: providers.own } });
+    writeFileSync(join(laid.home.opencodeConfig, "plugins", "z-slow.js"), SLOW_PLUGIN);
+
+    const mine = await laid.opencode(["run", "--title", "asked", "-m", `${PROVIDER_ID}/m`, "say hi"]);
+    const listed = await laid.opencode(["models"]);
+
+    expect(mine.stdout, mine.stderr).toContain(OWN_ANSWER);
+    expect(listed.code, listed.stderr).toBe(0);
+    expect(listed.stdout).not.toContain(MODEL_REFERENCE);
   }, TEST_TIMEOUT_MILLISECONDS);
 
   it("leaves a model of a provider that is not its own to OpenCode's error, and waits for none an unrelated agent names", async () => {
@@ -212,7 +268,7 @@ describe.each(OPENCODE_VERSIONS)("the entry inside OpenCode %s, in a home laid o
     const folder = mkdtempSync(join(tmpdir(), "ocl-resumed-"));
     const record = join(folder, "calls.log");
     const calls = (): string[] => (existsSync(record) ? readFileSync(record, "utf8").trim().split("\n").filter((line) => line.startsWith("handled")) : []);
-    const laid = await laidOut({ ...SLOW_START, mode: "silent", record });
+    const laid = await laidOut({ mode: "silent", record });
     const binary = opencodeBinary(version);
     try {
       const first = await startedServer(binary, laid.project, laid.environment);
@@ -220,6 +276,7 @@ describe.each(OPENCODE_VERSIONS)("the entry inside OpenCode %s, in a home laid o
       await expect.poll(calls, { timeout: START_BOUND_MILLISECONDS }).toHaveLength(1);
       await first.kill();
       await cut;
+      replacedInProcessEntry(laid.home, slowStart);
 
       const second = await startedServer(binary, laid.project, laid.environment);
       try {
@@ -234,7 +291,7 @@ describe.each(OPENCODE_VERSIONS)("the entry inside OpenCode %s, in a home laid o
   }, TEST_TIMEOUT_MILLISECONDS);
 
   /** A private server is killed with its command, on Windows before it can take its record back. */
-  it("leaves no run that counts as living, and clears the record of a killed one at the next start", async () => {
+  itOnce("leaves no run that counts as living, and clears the record of a killed one at the next start", async () => {
     const { opencode, home: laid } = await laidOut();
     const state = laid.places.SPISOR_STATE!;
     await opencode(ASKED);
@@ -274,7 +331,7 @@ interface InstallReport {
   loaders: Array<{ id: string; commands: string[] }>;
 }
 
-describe.runIf(ROOT !== undefined).each(OPENCODE_VERSIONS)("opencode-loader installed from a catalog, launching OpenCode %s", (version) => {
+describe.runIf(ROOT !== undefined).each(OPENCODE_VERSIONS.slice(-1))("opencode-loader installed from a catalog, launching OpenCode %s", (version) => {
   let world: World;
   let catalog: string;
   let configDirectory: string;

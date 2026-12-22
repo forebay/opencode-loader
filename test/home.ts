@@ -42,6 +42,7 @@ export interface Install {
 interface LaidOutHome {
   variables: Array<{ name: string; value: string }>;
   home: string;
+  installs: Array<{ settings_file: string }>;
 }
 
 /** A temp machine holding a runtime home with the loader's entry written into OpenCode's config folder. */
@@ -52,6 +53,8 @@ export interface Home {
   /** The loader's application home, OpenCode's config folder, which holds the written entry. */
   opencodeConfig: string;
   entry: string;
+  /** The settings file of the front door. */
+  frontDoorSettings: string;
   remove(): void;
 }
 
@@ -148,7 +151,7 @@ export async function homeWithEntry(plugins: (stage: string) => Promise<Install[
     const places = Object.fromEntries(laid.variables.map((variable) => [variable.name, variable.value]));
     await writtenEntry(places, laid.home);
     const entry = join(laid.home, "plugins", `spisor-${LOADER}.js`);
-    return { base, places, opencodeConfig: laid.home, entry, remove };
+    return { base, places, opencodeConfig: laid.home, entry, frontDoorSettings: laid.installs[0]!.settings_file, remove };
   } catch (error) {
     remove();
     throw error;
@@ -160,6 +163,19 @@ export function setLoaderSetting(home: Home, key: string, value: unknown): Promi
   return withRuntime(async (described) => {
     await described.get("settings")!.set!({ scope: { home: home.opencodeConfig, portable: home.places.SPISOR_HOME }, change: { key, value, layer: APPLICATION_LAYER } });
   });
+}
+
+/** Shortens a bound the written entry waits out, so that a test need not. */
+export function shortenedBound(home: Home, name: "START_BOUND_MILLISECONDS" | "SETTLE_MILLISECONDS", milliseconds: number): void {
+  const text = readFileSync(home.entry, "utf8");
+  const shortened = text.replace(new RegExp(`(const ${name} = )\\d+`), `$1${milliseconds}`);
+  if (shortened === text) throw new Error(`${home.entry} names no other ${name}`);
+  writeFileSync(home.entry, shortened);
+}
+
+/** The list the entry keeps of the models last offered. */
+export function keptList(home: Home): string {
+  return join(home.places.SPISOR_CACHE!, "hosts", LOADER, "opencode-models.json");
 }
 
 /** The installed typescript-host bundle the in-process entry loads: its folder in the home's cache. */
