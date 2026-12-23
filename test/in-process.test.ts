@@ -812,7 +812,7 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
     const report = await loaded<{ listedAtOnce: string[]; outcome: string }>(process.execPath, [], ["gone", "claude-gone"]);
 
     expect(report.listedAtOnce).toEqual([MODEL, "claude-gone"]);
-    expect(report.outcome).toMatch(/no running provider offers a model for claude-gone[^]*spisor-host action opencode-loader/);
+    expect(report.outcome).toMatch(/no running provider offers a model for claude-gone[^]*the interface, which opencode-loader opens/);
     expect(keptIds()).toEqual([MODEL]);
   }, RUN_TIMEOUT_MILLISECONDS);
 

@@ -159,7 +159,7 @@ export async function startHost(options) {
   itOnce.each([
     ["is refused", {}, (laid: Laid) => setLoaderSetting(laid.home, "plugins.opencode-proxy.enabled", false), "plugins.opencode-proxy.enabled"],
     ["was removed but for its entry", {}, async (laid: Laid) => rmSync(laid.home.places.SPISOR_CACHE!, REMOVE), "spisor did not start opencode-loader"],
-    ["runs a provider that fails at its start", { mode: 5 }, async (laid: Laid) => shortenedBound(laid.home, "SETTLE_MILLISECONDS", 2000), "none of its providers offers claude-sonnet-4-5"],
+    ["runs a provider that fails at its start", { mode: 5 }, async (laid: Laid) => shortenedBound(laid.home, "SETTLE_MILLISECONDS", 2000), "the provider test-provider is not running, as its activate threw"],
   ])("answers through the user's own provider when this loader %s, and tells the reason to who asks for its model", async (_what, settings, broken, reason) => {
     const laid = await laidOut(settings);
     await broken(laid);
