@@ -1,56 +1,34 @@
 {
   "name": "opencode-loader",
   "version": "1.13.0",
-  "description": "TUI launcher and oc shell command for OpenCode.",
-  "main": "dist/plugin.js",
+  "description": "Loader standard for OpenCode on spisor-host: the application, its oc command and the entry that runs the host inside OpenCode's process.",
   "type": "module",
   "license": "MIT",
   "author": "intisy",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/intisy-ai/opencode-loader.git"
-  },
   "keywords": [
     "opencode",
-    "plugin",
-    "launcher",
-    "tui"
+    "loader",
+    "forebay"
   ],
   "files": [
     "dist/",
     "icon.svg",
-    "core-loader/dist/",
-    "core-loader/api/dist/",
-    "core-loader/api/package.json",
-    "core/dist/",
-    "opencode-proxy/dist/",
-    "opencode-proxy/core-proxy/dist/",
     "README.md",
     "LICENSE"
   ],
   "engines": {
-    "node": ">=20.19.0"
+    "node": ">=24.0.0"
   },
   "scripts": {
-    "build": "npx tsc && node build.mjs",
-    "postbuild": "node dist/plugin.js readme",
+    "build": "node scripts/stage-loader.ts",
     "prepublishOnly": "npm run build",
-    "test": "npm run build && vitest run",
-    "docs": "typedoc"
+    "test": "node scripts/native.ts && npm run build && tsc --noEmit && vitest run"
   },
   "devDependencies": {
-    "@intisy-ai/api": "^1.6.0",
-    "@types/node": "^25.9.1",
-    "esbuild": "^0.25.12",
-    "typedoc": "^0.28.20",
-    "typescript": "^6.0.3",
-    "vitest": "^3.2.6"
-  },
-  "dependencies": {
-    "@intisy-ai/api": "^1.0.2",
-    "@intisy-ai/core": "^2.6.0",
-    "@intisy-ai/core-auth": "^2.0.0",
-    "@intisy-ai/core-loader": "^3.5.0",
-    "@intisy-ai/opencode-proxy": "^2.0.0"
+    "@types/node": "25.9.12",
+    "@weivel/typescript": "file:./siblings/typescript",
+    "bun": "1.4.4",
+    "typescript": "6.0.3",
+    "vitest": "3.2.7"
   }
 }

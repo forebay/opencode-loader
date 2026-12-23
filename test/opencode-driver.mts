@@ -1,0 +1,506 @@
+// Loads the entry as OpenCode's server does and plays the scenario it is given, printing what the entry did.
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+type Unload = () => Promise<void>;
+
+interface ModelRef {
+  providerID: string;
+  id: string;
+}
+
+interface Entry {
+  default: { id: string; setup(context: unknown): Promise<Unload> };
+}
+
+interface ProviderInfo {
+  id: string;
+  package: string;
+  activation?: string;
+  settings?: { baseURL?: string; apiKey?: string };
+}
+
+interface Listed {
+  provider: ProviderInfo;
+  models: Map<string, { id: string }>;
+}
+
+/** The user's model, one of OpenCode's own, or one of this loader's, under its id or one that only the host knows. */
+type Named = "own" | "free" | "another free" | "ours" | "unknown";
+
+/** A session's first prompt and what stood before it. */
+interface Case {
+  /** Who sends it, by the shapes OpenCode 2.5.1 and 2.6.6 were seen to send. */
+  by: keyof typeof SHAPES;
+  /** The model it names, or none, so that OpenCode picks one. */
+  takes?: Named;
+  /** What OpenCode's configuration names, and the session last used in the folder. */
+  configured?: Named;
+  lastUsed?: Named;
+  /** The models the user picked in OpenCode's terminal, the newest first, and whether that was before its server ran. */
+  picked?: Named[];
+  pickedBefore?: boolean;
+  /** Whether the user connected an account to the provider of OpenCode's own, or configured a key for it. */
+  account?: "connected" | "configured";
+  /** The case follows the one before in another session, with what the user was told there. */
+  follows?: boolean;
+}
+
+type Hook = (event: Record<string, unknown>) => unknown;
+type Listener = (event: { type: string; created: number; data: { sessionID?: string } }) => void;
+
+const SESSION = "ses_test";
+const OWN: ModelRef = { providerID: "own", id: "m" };
+const OURS: ModelRef = { providerID: "forebay", id: "claude-sonnet-4-5" };
+/** A model of a provider OpenCode brings itself, which its terminal takes when it lists none the user chose. */
+const FREE: ModelRef = { providerID: "free", id: "f" };
+const ANOTHER_FREE: ModelRef = { providerID: "free", id: "g" };
+const NAMED: Record<Named, ModelRef> = { own: OWN, free: FREE, "another free": ANOTHER_FREE, ours: OURS, unknown: { providerID: "only-the-host-knows", id: "m" } };
+const TEXT = "hi";
+const EMPTY = { files: [], agents: [] };
+const SHAPES = {
+  terminal: () => ({ prompt: { text: TEXT, ...EMPTY } }),
+  "app 2.5.1": ({ providerID, id }: ModelRef) => ({ prompt: { text: TEXT, ...EMPTY, skills: [] }, metadata: { displayText: TEXT, comments: [], attachments: [], agent: "build", model: { modelID: id, providerID } } }),
+  "app 2.6.6": ({ providerID, id }: ModelRef) => ({ prompt: { text: TEXT }, metadata: { agent: "build", model: { providerID, modelID: id } } }),
+  "app 2.5.1's command": () => ({ prompt: { text: TEXT, ...EMPTY, skills: [] } }),
+  "app 2.6.6's command": () => ({ prompt: { text: TEXT } }),
+  run: () => ({ prompt: { text: TEXT, files: [] } }),
+};
+/** Under which key the entry keeps what the user was told, which a case that follows no other starts without. */
+const TOLD_KEY = "told-while-down";
+const CLIENT = "@opencode/ai/providers/anthropic-compatible";
+
+/** What OpenCode keeps for the plugin beside its sessions, in a file so that the next run finds it. */
+const [entry, storage, scenario = "one", given] = process.argv.slice(2) as [string, string, string?, string?];
+
+function stored(): Record<string, unknown> {
+  return existsSync(storage) ? (JSON.parse(readFileSync(storage, "utf8")) as Record<string, unknown>) : {};
+}
+
+function store(change: Record<string, unknown>): void {
+  writeFileSync(storage, JSON.stringify({ ...stored(), ...change }));
+}
+
+/** OpenCode loads a plugin's file anew whenever it changed, its module variables starting over. */
+async function loaded(generation = 0): Promise<Entry["default"]> {
+  return ((await import(`${pathToFileURL(entry).href}?generation=${generation}`)) as Entry).default;
+}
+
+/** One project folder of an OpenCode whose user has providers of their own, each with the model `m`. */
+class Folder {
+  /**
+   * Once every plugin is loaded, OpenCode lays the configured providers over what plugins listed until then, and runs
+   * later transforms after them.
+   */
+  readonly #earlyTransforms = new Set<(editor: unknown) => void>();
+  readonly #laterTransforms = new Set<(editor: unknown) => void>();
+  readonly #configuredProviders: string[];
+  #isLoaded = false;
+  readonly #hooks = new Set<{ name: string; run: Hook; providerID?: string }>();
+  readonly #listeners = new Set<Listener>();
+  #registry = new Map<string, Listed>();
+  #answers: { type: "assistant"; model: ModelRef }[] = [];
+  #session: { id: string; model?: ModelRef } = { id: SESSION };
+  /** The model OpenCode's configuration names, the one last used, and those its agents name. */
+  configured: ModelRef | undefined;
+  lastUsed: ModelRef | undefined;
+  agents: { id: string; mode: string; model?: ModelRef }[] = [{ id: "build", mode: "primary" }];
+  /** Whether the user connected an account to OpenCode's own provider, or configured a key of theirs for it. */
+  account: Case["account"];
+  sessionsFail = false;
+  unload: Unload = async () => undefined;
+
+  constructor(configuredProviders: string[]) {
+    this.#configuredProviders = configuredProviders;
+  }
+
+  /** Loads `plugin` into a folder, and beside it others that take `othersMilliseconds`. */
+  static async of(plugin: Entry["default"], configuredProviders = [OWN.providerID], othersMilliseconds = 0): Promise<Folder> {
+    const folder = new Folder(configuredProviders);
+    folder.#rebuilt();
+    folder.unload = await plugin.setup(folder.#context());
+    if (othersMilliseconds > 0) await new Promise((resolve) => setTimeout(resolve, othersMilliseconds));
+    folder.#isLoaded = true;
+    folder.#rebuilt();
+    folder.#told("plugin.updated", {});
+    return folder;
+  }
+
+  /** The models of this loader's provider that are listed now. */
+  get ours(): string[] {
+    return this.modelsOf(OURS.providerID);
+  }
+
+  modelsOf(providerID: string): string[] {
+    return [...(this.#registry.get(providerID)?.models.keys() ?? [])];
+  }
+
+  /**
+   * Asks the session's `model`, or for none the one OpenCode picks: the configured one, the one last used, or else any
+   * it lists. Answers which provider was asked, after how long, and what it said.
+   */
+  async asked(model?: ModelRef): Promise<{ milliseconds: number; provider: string; outcome: string }> {
+    this.#session = { id: SESSION, ...(model === undefined ? {} : { model }) };
+    const askedAt = Date.now();
+    for (const hook of this.#hooksOf("prompt")) await hook.run({ sessionID: SESSION, prompt: { text: "hi" } });
+    const chosen = model ?? [this.configured, this.lastUsed].find((each) => each !== undefined && this.#lists(each)) ?? OWN;
+    const answer = this.#lists(chosen) ? await this.requested(chosen) : "not listed";
+    return { milliseconds: Date.now() - askedAt, provider: chosen.providerID, outcome: answer };
+  }
+
+  /** Sends a session's first prompt as the program `by` does, naming `taken` or, for none, having OpenCode pick. */
+  async askedBy(by: Case["by"], taken?: ModelRef): Promise<{ provider: string; outcome: string }> {
+    this.#session = { id: SESSION, ...(taken === undefined ? {} : { model: taken }) };
+    for (const hook of this.#hooksOf("prompt")) await hook.run({ sessionID: SESSION, ...SHAPES[by](taken ?? FREE) });
+    const model = this.#session.model ?? [this.configured, this.lastUsed].find((each) => each !== undefined && this.#lists(each)) ?? FREE;
+    this.#answers.push({ type: "assistant", model });
+    return { provider: model.providerID, outcome: this.#lists(model) ? await this.requested(model) : "not listed" };
+  }
+
+  /** Sends a request for `model`, as a turn OpenCode takes up by itself does, with no prompt before it. */
+  async requested(model: ModelRef): Promise<string> {
+    const headers = { "content-type": "application/json", "x-api-key": "placeholder" };
+    const body = JSON.stringify({ model: model.id, max_tokens: 1, messages: [{ role: "user", content: "hi" }] });
+    const { baseURL } = this.#registry.get(model.providerID)!.provider.settings!;
+    const request = new Request(`${baseURL}/messages`, { method: "POST", headers, body });
+    const event: Record<string, unknown> = { sessionID: SESSION, kind: "primary", model, request };
+    for (const hook of [...this.#hooksOf("http.request", model.providerID), ...this.#hooksOf("http.request")]) await hook.run(event);
+    if (event.response === undefined) return "sent";
+    const said = (await (event.response as Response).json()) as { error?: { message: string }; content?: { text: string }[] };
+    return said.error?.message ?? said.content!.map(({ text }) => text).join("");
+  }
+
+  interrupted(): void {
+    this.#told("session.execution.interrupted", { sessionID: SESSION });
+  }
+
+  #told(type: string, data: { sessionID?: string }): void {
+    for (const listener of this.#listeners) listener({ type, created: Date.now(), data });
+  }
+
+  #lists(model: ModelRef): boolean {
+    return this.#registry.get(model.providerID)?.models.has(model.id) ?? false;
+  }
+
+  #hooksOf(name: string, providerID?: string): { run: Hook }[] {
+    return [...this.#hooks].filter((hook) => hook.name === name && hook.providerID === providerID);
+  }
+
+  #rebuilt(): void {
+    const registry = new Map<string, Listed>();
+    const add = ({ info, models }: { info: ProviderInfo; models: { id: string }[] }): void => void registry.set(info.id, { provider: info, models: new Map(models.map((model) => [model.id, model])) });
+    add({ info: { id: FREE.providerID, package: CLIENT, activation: "enabled", settings: { baseURL: "https://free.invalid/v1" } }, models: [FREE, ANOTHER_FREE] });
+    const editor = { add, get: (id: string) => registry.get(id), list: () => [...registry.values()] };
+    for (const transform of this.#earlyTransforms) transform(editor);
+    if (this.#isLoaded && this.account === "configured") add({ info: { ...registry.get(FREE.providerID)!.provider, settings: { ...registry.get(FREE.providerID)!.provider.settings, apiKey: "of-the-user" } }, models: [FREE] });
+    for (const id of this.#isLoaded ? this.#configuredProviders : []) {
+      const models = [...(registry.get(id)?.models.values() ?? []), OWN];
+      add({ info: { id, package: CLIENT, settings: { baseURL: `https://${id}.of-the-user.invalid/v1` } }, models });
+    }
+    for (const transform of this.#laterTransforms) transform(editor);
+    this.#registry = registry;
+  }
+
+  #context(): unknown {
+    const registered = <Item,>(items: Set<Item>, item: Item) => {
+      items.add(item);
+      return { dispose: async () => void items.delete(item) };
+    };
+    const configured = { get: () => (this.configured === undefined ? undefined : { providerID: this.configured.providerID, modelID: this.configured.id }) };
+    return {
+      provider: {
+        transform: async (transform: (editor: unknown) => void) => {
+          const { dispose } = registered(this.#isLoaded ? this.#laterTransforms : this.#earlyTransforms, transform);
+          this.#rebuilt();
+          return { dispose: async () => dispose().then(() => this.#rebuilt()) };
+        },
+        reload: async () => this.#rebuilt(),
+      },
+      model: {
+        list: async () => ({ data: [...this.#registry.values()].flatMap(({ provider, models }) => [...models.keys()].map((id) => ({ providerID: provider.id, id }))) }),
+        transform: async (transform: (editor: unknown) => void) => {
+          transform({ default: configured });
+          return { dispose: async () => undefined };
+        },
+      },
+      plugin: { list: async () => ({ data: this.#isLoaded ? [{ id: "opencode-loader" }] : [] }) },
+      storage: {
+        get: async (key: string) => stored()[key],
+        set: async (key: string, value: unknown) => store({ [key]: value }),
+        remove: async (key: string) => store({ [key]: undefined }),
+      },
+      integration: { connection: { active: async (id: string) => (this.account === "connected" && id === FREE.providerID ? { type: "env", name: "KEY" } : undefined) } },
+      agent: { list: async () => ({ data: this.agents }) },
+      session: {
+        get: async () => this.#session,
+        switchModel: async ({ model }: { model: ModelRef }) => void (this.#session = { ...this.#session, model }),
+        context: async () => this.#answers,
+        list: async () => {
+          if (this.sessionsFail) throw new Error("no sessions are told");
+          const before = this.lastUsed === undefined ? [] : [{ id: "ses_before", model: this.lastUsed, time: { updated: 1 } }];
+          return { data: [{ ...this.#session, time: { updated: 2 } }, ...before] };
+        },
+        hook: async (name: string, run: Hook, options?: { providerID: string }) => registered(this.#hooks, { name, run, ...options }),
+      },
+      event: { subscribe: ({ types, signal }: { types: string[]; signal: AbortSignal }) => this.#events(types, signal) },
+    };
+  }
+
+  async *#events(types: string[], signal: AbortSignal): AsyncGenerator<Parameters<Listener>[0]> {
+    const waiting: Parameters<Listener>[0][] = [];
+    let wake = (): void => undefined;
+    const listener: Listener = (event) => {
+      if (types.includes(event.type)) waiting.push(event);
+      wake();
+    };
+    this.#listeners.add(listener);
+    signal.addEventListener("abort", () => wake(), { once: true });
+    while (!signal.aborted) {
+      const event = waiting.shift();
+      if (event !== undefined) yield event;
+      else await new Promise<void>((resolve) => (wake = resolve));
+    }
+    this.#listeners.delete(listener);
+  }
+}
+
+/** What a host replaced for the test counted of itself. */
+function countedHosts(): { starts: number; stops: number; stopRequests?: number } {
+  return (globalThis as { countedHosts?: { starts: number; stops: number; stopRequests?: number } }).countedHosts!;
+}
+
+/** Writes the models the user picked in OpenCode's terminal as that keeps them. */
+function pick(models: readonly Named[], before: boolean): void {
+  const directory = join(process.env.XDG_STATE_HOME!, "opencode");
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, "model.json"), JSON.stringify({ recent: models.map((name) => ({ providerID: NAMED[name].providerID, modelID: NAMED[name].id })) }));
+  if (before) utimesSync(join(directory, "model.json"), new Date(0), new Date(0));
+}
+
+async function until(condition: () => boolean): Promise<void> {
+  while (!condition()) await new Promise((resolve) => setTimeout(resolve, 1));
+}
+
+/** Lets everything that is due run. */
+function turn(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+async function timed<Answer>(work: () => Promise<Answer>): Promise<{ answer: Answer; milliseconds: number }> {
+  const startedAt = Date.now();
+  const answer = await work();
+  return { answer, milliseconds: Date.now() - startedAt };
+}
+
+const scenarios: Record<string, () => Promise<object>> = {
+  /** One folder: what its setup listed and how long it took, and what prompts to each provider came to. */
+  async one() {
+    const { answer: folder, milliseconds: setup } = await timed(async () => Folder.of(await loaded()));
+    const listedAtOnce = folder.ours;
+    const own = await folder.asked(OWN);
+    const typo = await folder.asked({ providerID: OWN.providerID, id: "misspelt" });
+    const foreign = await folder.asked({ providerID: "gone", id: "x" });
+    const ours = await folder.asked(OURS);
+    return { setup, listedAtOnce, own, typo, foreign, ours };
+  },
+  /** Prompts that name no model, where the configured, the last used or an agent's model is this loader's. */
+  async unnamed() {
+    const of = async (set: (folder: Folder) => void): Promise<string> => {
+      const folder = await Folder.of(await loaded());
+      set(folder);
+      const { provider } = await folder.asked();
+      await folder.unload();
+      return provider;
+    };
+    const configured = await of((folder) => (folder.configured = OURS));
+    const lastUsed = await of((folder) => (folder.lastUsed = OURS));
+    const ownBeforeLastUsed = await of((folder) => Object.assign(folder, { configured: OWN, lastUsed: OURS }));
+    return { configured, lastUsed, ownBeforeLastUsed };
+  },
+  /** The cases `given`, each in a folder that was just loaded, in one server. */
+  async cases() {
+    const answers = [];
+    const modelOf = (name?: Named): ModelRef | undefined => (name === undefined ? undefined : NAMED[name]);
+    for (const { by, takes, configured, lastUsed, picked = [], pickedBefore = false, account, follows = false } of JSON.parse(given!) as Case[]) {
+      if (!follows) store({ [TOLD_KEY]: undefined });
+      pick(picked, pickedBefore);
+      const folder = Object.assign(await Folder.of(await loaded()), { configured: modelOf(configured), lastUsed: modelOf(lastUsed), account });
+      const { answer, milliseconds } = await timed(() => folder.askedBy(by, modelOf(takes)));
+      answers.push({ ...answer, milliseconds });
+      await folder.unload();
+    }
+    return { answers };
+  },
+  /** One session's prompts whose model nobody chose, to a host that does not come: at first, at once after, and later. */
+  async sentAgain() {
+    const folder = await Folder.of(await loaded());
+    const first = await folder.askedBy("terminal", FREE);
+    const atOnce = await folder.askedBy("terminal", FREE);
+    await new Promise((resolve) => setTimeout(resolve, Number(given)));
+    return { outcomes: [first, atOnce, await folder.askedBy("terminal", FREE)].map(({ outcome }) => outcome) };
+  },
+  /** Two folders at once, then a reload of one, all unloaded, and a folder loaded while the host of another still stops. */
+  async folders() {
+    const outcomes: string[] = [];
+    const opened = async (generation: number): Promise<Folder> => {
+      const folder = await Folder.of(await loaded(generation));
+      outcomes.push((await folder.asked(OURS)).outcome);
+      return folder;
+    };
+    const [left, right] = await Promise.all([opened(0), opened(0)]);
+    await left.unload();
+    const back = await opened(1);
+    await right.unload();
+    await back.unload();
+    const stopping = await opened(1);
+    const stopped = stopping.unload();
+    await until(() => countedHosts().stopRequests === 2);
+    const last = await opened(2);
+    await stopped;
+    await last.unload();
+    return { outcomes };
+  },
+  /** Folders loaded and unloaded again before their host is up, and one that stays. */
+  async quick() {
+    for (const generation of [0, 1, 2]) await (await Folder.of(await loaded(generation))).unload();
+    const stays = await Folder.of(await loaded(3));
+    return { outcome: (await stays.asked(OURS)).outcome };
+  },
+  /** A request that waits for the host while its folder unloads. */
+  async waiting() {
+    const folder = await Folder.of(await loaded());
+    const waited = folder.asked(OURS);
+    await turn();
+    const { milliseconds } = await timed(() => folder.unload());
+    return { waited: (await waited).outcome, milliseconds };
+  },
+  /**
+   * Requests whose Session OpenCode interrupts at a point of their wait for a host that comes only when told to: long
+   * before, after their folder unloaded, and at each time the entry looks at what is offered until they are answered.
+   */
+  async interrupted() {
+    const gate = globalThis as { released?: Promise<void>; looked?: () => void };
+    const cut = async (at: (folder: Folder, release: () => void) => Promise<void> | void): Promise<string> => {
+      let release = (): void => undefined;
+      gate.released = new Promise((resolve) => (release = resolve));
+      const folder = await Folder.of(await loaded());
+      const waiting = folder.asked(OURS);
+      await turn();
+      await at(folder, release);
+      release();
+      const { outcome } = await waiting;
+      gate.looked = undefined;
+      await folder.unload();
+      return outcome;
+    };
+    const before = await cut(async (folder) => {
+      folder.interrupted();
+      await turn();
+    });
+    const unloaded = await cut(async (folder) => {
+      await folder.unload();
+      folder.interrupted();
+      await turn();
+    });
+    const meanwhile: string[] = [];
+    for (let nth = 1, isCut = true; isCut; nth++) {
+      isCut = false;
+      let looks = 0;
+      const outcome = await cut((folder) => {
+        gate.looked = () => {
+          looks += 1;
+          if (looks !== nth) return;
+          isCut = true;
+          folder.interrupted();
+        };
+      });
+      if (isCut) meanwhile.push(outcome);
+    }
+    return { before, unloaded, meanwhile };
+  },
+  /** One folder whose prompts to this loader come far enough apart that each finds another start. */
+  async again() {
+    const folder = await Folder.of(await loaded());
+    const outcomes = [];
+    for (let nth = 0; nth < Number(given); nth++) {
+      const own = await folder.asked(OWN);
+      const ours = await folder.asked(OURS);
+      outcomes.push({ own: own.milliseconds, ...ours });
+      await new Promise((resolve) => setTimeout(resolve, 2100));
+    }
+    return { outcomes };
+  },
+  /** A model that was kept and that no provider offers any more. */
+  async gone() {
+    const folder = await Folder.of(await loaded());
+    const listedAtOnce = folder.ours;
+    const { milliseconds, outcome } = await folder.asked({ providerID: OURS.providerID, id: given! });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    return { listedAtOnce, milliseconds, outcome };
+  },
+  /** A request for a model nobody offers, whose folder unloads while it waits. */
+  async unloading() {
+    const folder = await Folder.of(await loaded());
+    await folder.asked(OURS);
+    const waiting = folder.asked({ providerID: OURS.providerID, id: "claude-gone" });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await folder.unload();
+    const unanswered = new Promise((resolve) => setTimeout(() => resolve({ outcome: "never answered" }), 30000));
+    return { ...((await Promise.race([waiting, unanswered])) as object) };
+  },
+  /** Prompts that name no model where the one last used is of the provider `given`, at once and once the host is up. */
+  async renamed() {
+    const folder = await Folder.of(await loaded());
+    folder.lastUsed = { providerID: given!, id: OURS.id };
+    const atOnce = await folder.asked();
+    const later = await folder.asked();
+    folder.lastUsed = { providerID: given!, id: "claude-gone" };
+    return { atOnce, later, gone: await folder.asked() };
+  },
+  /** A user whose own provider has the id `given`: prompts to it, at once and once the host is up, and what it lists. */
+  async theirs() {
+    const folder = await Folder.of(await loaded(), [given!]);
+    const theirs = { providerID: given!, id: OWN.id };
+    const atOnce = await folder.asked(theirs);
+    folder.lastUsed = { providerID: given!, id: "claude-gone" };
+    await folder.asked();
+    const listedAtOnce = folder.modelsOf(given!);
+    await until(() => countedHosts().starts === 1);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const later = await folder.asked(theirs);
+    await folder.asked();
+    return { atOnce, later, listedAtOnce, listed: folder.modelsOf(given!) };
+  },
+  /** The same user, whose OpenCode loads its other plugins, and with them the user's providers, after the host is up. */
+  async theirsLater() {
+    const folder = await Folder.of(await loaded(), [given!], 3000);
+    const listedAtOnce = folder.modelsOf(given!);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    return { listedAtOnce, listed: folder.modelsOf(given!) };
+  },
+  /** A prompt that names no model in an OpenCode that no longer tells the sessions before it. */
+  async untold() {
+    const folder = await Folder.of(await loaded());
+    folder.sessionsFail = true;
+    return { ...(await folder.asked()) };
+  },
+  /** A folder that unloads while a request of its front door runs, and is loaded again before the request finished. */
+  async running() {
+    const folder = await Folder.of(await loaded(0));
+    await folder.asked(OURS);
+    const { milliseconds } = await timed(() => folder.unload());
+    const stopsWhileRunning = countedHosts().stops;
+    const back = await Folder.of(await loaded(1));
+    const listedAtOnce = back.ours;
+    const { outcome } = await back.asked(OURS);
+    const { starts } = countedHosts();
+    (globalThis as { requestFinished?: () => void }).requestFinished!();
+    await back.unload();
+    return { milliseconds, stopsWhileRunning, listedAtOnce, outcome, starts };
+  },
+};
+
+const report = { id: (await loaded()).id, ...(await scenarios[scenario]!()) };
+process.stdout.write(`${JSON.stringify({ ...report, hosts: countedHosts() })}\n`);
+process.exit(0);

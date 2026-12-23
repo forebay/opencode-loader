@@ -1,0 +1,671 @@
+import { spawn } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, join } from "node:path";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { REPOSITORY } from "../scripts/library-build.ts";
+import { changedFiles, filesUnder, leakedFiles, realOpencodeFiles } from "../siblings/opencode-proxy/test/fixtures/real-home.js";
+import { homeWithEntry, installedLanguageHost, realPlaces, replacedInProcessEntry, setLoaderSetting, shortenedBound, type Home } from "./home.js";
+import { bundledProvider, MODEL, PROVIDER, providerManifest, SERVED } from "./provider.js";
+import { userPathEntriesUnder } from "./user-path.js";
+
+const RUN_TIMEOUT_MILLISECONDS = 240000;
+/** What a prompt nobody holds back takes at most, far below any bound of the entry. */
+const AT_ONCE_MILLISECONDS = 5000;
+const START_BOUND_MILLISECONDS = 8000;
+const SETTLE_MILLISECONDS = 3000;
+const SETUP_TIMEOUT_MILLISECONDS = 300000;
+const DRIVER = "opencode-driver.mts";
+const BUN_SYSTEMS: Readonly<Record<string, string>> = { win32: "windows", darwin: "darwin", linux: "linux" };
+const BUN_ARCHITECTURES: Readonly<Record<string, string>> = { x64: "x64", arm64: "aarch64" };
+
+/** What a prompt came to: how long it took, which provider OpenCode asked, and what that said. */
+interface Asked {
+  milliseconds: number;
+  provider: string;
+  outcome: string;
+}
+
+/** What one project folder came to: its setup, what it listed at once, and prompts to several providers. */
+interface FolderReport {
+  setup: number;
+  listedAtOnce: string[];
+  own: Asked;
+  typo: Asked;
+  foreign: Asked;
+  ours: Asked;
+}
+
+/** What the driver printed, and its stderr. */
+type DriverReport<Report> = Report & { id: string; hosts?: { starts: number; stops: number; mostAtOnce: number }; stderr: string };
+
+const REAL_HOME = realpathSync(homedir());
+let realBefore: Map<string, string>;
+let realSpisorBefore: Map<string, string>;
+let realSpisorPlaces: string[];
+
+/**
+ * The pinned Bun's binary: its platform package's, or the wrapper's where its postinstall moved it there.
+ *
+ * @implNote Some npm versions run the wrapper's postinstall, which moves the binary out of the platform package to the
+ * wrapper's `bin/bun.exe` on every system, and others refuse it, which leaves a placeholder there, so the platform
+ * package is looked in first.
+ */
+function bunBinary(): string {
+  const platformPackage = `bun-${BUN_SYSTEMS[process.platform]}-${BUN_ARCHITECTURES[process.arch]}`;
+  const platformBinary = join(REPOSITORY, "node_modules", "@oven", platformPackage, "bin", process.platform === "win32" ? "bun.exe" : "bun");
+  const candidates = [platformBinary, join(REPOSITORY, "node_modules", "bun", "bin", "bun.exe")];
+  const found = candidates.find((candidate) => existsSync(candidate));
+  if (found === undefined) throw new Error(`npm ci installed no Bun binary at ${candidates.join(" or ")}`);
+  return found;
+}
+let home: Home;
+
+/** The variables that keep the run, OpenCode's own reads, Bun and npm inside the home, and out of the real home. */
+function isolatedEnvironment(): Record<string, string> {
+  const user = home.places.HOME!;
+  const temporary = join(home.base, "temp");
+  const systemRoot = process.env.SystemRoot;
+  return {
+    PATH: "",
+    ...(systemRoot === undefined ? {} : { SystemRoot: systemRoot }),
+    ...home.places,
+    OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+    OPENCODE_TEST_HOME: user,
+    OPENCODE_CONFIG_DIR: home.opencodeConfig,
+    XDG_CONFIG_HOME: join(home.base, "xdg", "config"),
+    XDG_DATA_HOME: join(home.base, "xdg", "data"),
+    XDG_CACHE_HOME: join(home.base, "xdg", "cache"),
+    XDG_STATE_HOME: join(home.base, "xdg", "state"),
+    APPDATA: join(user, "AppData", "Roaming"),
+    LOCALAPPDATA: join(user, "AppData", "Local"),
+    TEMP: temporary,
+    TMP: temporary,
+    TMPDIR: temporary,
+    BUN_INSTALL: join(home.base, "bun"),
+    BUN_INSTALL_CACHE_DIR: join(home.base, "bun", "cache"),
+    npm_config_cache: join(home.base, "npm-cache"),
+  };
+}
+
+interface Ran {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+/**
+ * Runs `program` with `programArguments` under `environment` in `directory`, killed after RUN_TIMEOUT_MILLISECONDS.
+ *
+ * @implNote Asynchronous, since a run waits out the entry's start bound and a synchronous one blocks the test worker
+ * long enough for vitest's own calls to it to time out.
+ */
+function ran(program: string, programArguments: string[], directory: string, environment: Record<string, string>): Promise<Ran> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(program, programArguments, { cwd: directory, env: environment, stdio: ["ignore", "pipe", "pipe"] });
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
+    child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
+    child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
+    const timer = setTimeout(() => child.kill(), RUN_TIMEOUT_MILLISECONDS);
+    child.on("error", reject);
+    child.on("close", (status) => {
+      clearTimeout(timer);
+      resolve({ status, stdout: Buffer.concat(stdout).toString("utf8"), stderr: Buffer.concat(stderr).toString("utf8") });
+    });
+  });
+}
+
+/** Loads the written entry under `program` from a project folder in the home, and reads the line the driver printed. */
+async function loaded<Report = FolderReport>(program: string, programArguments: string[], driverArguments: string[] = []): Promise<DriverReport<Report>> {
+  const project = join(home.base, "project");
+  const environment = isolatedEnvironment();
+  for (const folder of [project, environment.TEMP!, environment.APPDATA!, environment.LOCALAPPDATA!]) mkdirSync(folder, { recursive: true });
+  const run = await ran(program, [...programArguments, join(home.base, DRIVER), home.entry, storage(), ...driverArguments], project, environment);
+  const output = `${run.stdout}\n${run.stderr}`;
+  if (run.status !== 0) throw new Error(`${program} answered ${run.status}: ${output}`);
+  const line = run.stdout.split(/\r?\n/).find((candidate) => candidate.startsWith("{\"id\""));
+  if (line === undefined) throw new Error(`the driver printed no report: ${output}`);
+  return { ...(JSON.parse(line) as Omit<DriverReport<Report>, "stderr">), stderr: run.stderr } as DriverReport<Report>;
+}
+
+/** The bundle's own start, which counts the hosts that started, stopped and lived at once. */
+function countingStart(original: string): string {
+  return `import { startHost as start } from ${JSON.stringify(`./${original}`)};
+const hosts = (globalThis.countedHosts ??= { starts: 0, stops: 0, mostAtOnce: 0 });
+export async function startHost(options) {
+  hosts.starts += 1;
+  hosts.mostAtOnce = Math.max(hosts.mostAtOnce, hosts.starts - hosts.stops);
+  const host = await start(options);
+  return {
+    ended: host.ended,
+    service: (plugin, id) => host.service(plugin, id),
+    stop: async () => {
+      hosts.stopRequests = (hosts.stopRequests ?? 0) + 1;
+      const code = await host.stop();
+      hosts.stops += 1;
+      return code;
+    },
+  };
+}
+`;
+}
+
+/** The bundle's own start, but for the first, which never answers, and the second, whose front door never sets up. */
+function hangingStart(original: string): string {
+  return `import { startHost as start } from ${JSON.stringify(`./${original}`)};
+const hosts = (globalThis.countedHosts ??= { starts: 0, stops: 0, mostAtOnce: 0 });
+export async function startHost(options) {
+  hosts.starts += 1;
+  if (hosts.starts === 1) return new Promise(() => {});
+  if (hosts.starts === 2) return { ended: new Promise(() => {}), stop: async () => void (hosts.stops += 1), service: () => () => new Promise(() => {}) };
+  return start(options);
+}
+`;
+}
+
+/** A host whose front door says at its unload that a request still runs, until the driver ends that request. */
+const HOST_WITH_A_RUNNING_REQUEST = `export async function startHost() {
+  const hosts = (globalThis.countedHosts ??= { starts: 0, stops: 0, mostAtOnce: 0 });
+  hosts.starts += 1;
+  const finished = new Promise((resolve) => (globalThis.requestFinished = resolve));
+  const frontDoor = async (context) => {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const adding = await context.provider.transform((editor) => editor.add({ info: { id: "forebay", name: "forebay", settings: { baseURL: "https://host.invalid/v1" } }, models: [{ id: ${JSON.stringify(MODEL)} }] }));
+    await context.session.hook("http.request", (event) => void (event.response = Response.json({ content: [{ text: "served by the host" }] })), { providerID: "forebay" });
+    return async () => {
+      await adding.dispose();
+      return { finished };
+    };
+  };
+  return { ended: new Promise(() => {}), stop: async () => void (hosts.stops += 1), service: () => frontDoor };
+}
+`;
+
+/** A host that comes when the driver releases it, whose front door tells the driver each time its models are looked at. */
+const HOST_THAT_WAITS = `export async function startHost() {
+  await globalThis.released;
+  const frontDoor = async (context) => {
+    await context.session.hook("http.request", (event) => void (event.response = Response.json({ content: [{ text: "served by the host" }] })), { providerID: "forebay" });
+    const adding = await context.provider.transform((editor) => {
+      globalThis.looked?.();
+      editor.add({ info: { id: "forebay", name: "forebay", settings: { baseURL: "https://host.invalid/v1" } }, models: [{ id: ${JSON.stringify(MODEL)} }] });
+    });
+    return async () => void (await adding.dispose());
+  };
+  return { ended: new Promise(() => {}), stop: async () => undefined, service: () => frontDoor };
+}
+`;
+
+/** The provider id opencode-proxy has unless its settings say otherwise. */
+const PROVIDER_ID = "forebay";
+
+interface KeptList {
+  providerID: string;
+  name: string;
+  models: { id: string }[];
+}
+
+/** Prompts to a provider of the user's and the models listed under its id, before the host was up and after. */
+interface TheirsReport {
+  atOnce: Asked;
+  later: Asked;
+  listedAtOnce: string[];
+  listed: string[];
+}
+
+/** Under which key OpenCode keeps the models last offered for the entry. */
+const KEPT_KEY = "models-last-offered";
+
+function storage(): string {
+  return join(home.base, "opencode-storage.json");
+}
+
+/** The models last offered, as OpenCode keeps them for the entry. */
+function keptText(): string {
+  return JSON.stringify((JSON.parse(readFileSync(storage(), "utf8")) as Record<string, unknown>)[KEPT_KEY]);
+}
+
+function keepText(text: string): void {
+  writeFileSync(storage(), `{${JSON.stringify(KEPT_KEY)}:${text}}`);
+}
+
+function keptNow(): KeptList {
+  return JSON.parse(keptText()) as KeptList;
+}
+
+function keptIds(): string[] {
+  return keptNow().models.map(({ id }) => id);
+}
+
+/** Expects a folder whose other prompts were never held up, while a prompt to ours was answered with `refusal`. */
+function expectRefused(folder: FolderReport, refusal: string): void {
+  expectOthersAtOnce(folder);
+  expect(folder.ours.outcome).toMatch(/^spisor did not start opencode-loader: /);
+  expect(folder.ours.outcome).toContain(refusal);
+}
+
+function expectOthersAtOnce(folder: FolderReport): void {
+  expect(folder.setup).toBeLessThan(AT_ONCE_MILLISECONDS);
+  expect(folder.own).toMatchObject({ provider: "own", outcome: "sent" });
+  expect(folder.typo.outcome).toBe("not listed");
+  expect(folder.foreign.outcome).toBe("not listed");
+  for (const { milliseconds } of [folder.own, folder.typo, folder.foreign]) expect(milliseconds).toBeLessThan(AT_ONCE_MILLISECONDS);
+}
+
+const NO_HOST = 'export function startHost() {\n  throw new Error("no host today");\n}\n';
+
+/** The bundle's own start, a second later. */
+function startAfterASecond(original: string): string {
+  return `import { startHost as start } from ${JSON.stringify(`./${original}`)};
+export async function startHost(options) {
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  return start(options);
+}
+`;
+}
+
+/** A host whose front door sets up and has no model to offer. */
+const HOST_WITHOUT_MODELS = `export async function startHost() {
+  const frontDoor = async (context) => {
+    await context.provider.transform((editor) => editor.add({ info: { id: "forebay", name: "forebay", settings: { baseURL: "https://host.invalid/v1" } }, models: [] }));
+    return async () => undefined;
+  };
+  return { ended: new Promise(() => {}), stop: async () => undefined, service: () => frontDoor };
+}
+`;
+
+/** What a case is, how the driver plays it, and what it comes to: who was asked and what that said, or the refusal. */
+type NamedCase = [string, object, string];
+
+/** First prompts to a model of the user's own provider that the desktop app names, which its user may have picked there. */
+const THEIRS_FROM_THE_APP: NamedCase[] = ["app 2.5.1", "app 2.6.6", "app 2.5.1's command", "app 2.6.6's command"].flatMap((by): NamedCase[] => [
+  [`the user's model from the ${by}, the configured one being ours`, { by, takes: "own", configured: "ours" }, "own, sent"],
+  [`the user's model from the ${by}, ours being used last and in the terminal`, { by, takes: "own", lastUsed: "ours", picked: ["ours"] }, "own, sent"],
+]);
+
+function comeTo({ provider, outcome }: { provider: string; outcome: string }): string {
+  const took = /^OpenCode took \S+ by itself (while opencode-loader (?:started|does not run))/.exec(outcome);
+  if (took !== null) return `refused: took it ${took[1]}`;
+  if (outcome === SERVED) return `${provider}, served`;
+  return `${provider}, ${outcome.includes("no host today") ? "no host today" : outcome}`;
+}
+
+/** Plays the cases one after another in one server and expects of each what it names, no other vendor's models being held. */
+async function expectCases(cases: readonly NamedCase[]): Promise<void> {
+  const { answers } = await loaded<{ answers: Asked[] }>(process.execPath, [], ["cases", JSON.stringify(cases.map(([, given]) => given))]);
+  expect(cases.map(([what], nth) => [what, comeTo(answers[nth]!)])).toEqual(cases.map(([what, , outcome]) => [what, outcome]));
+  for (const { provider, milliseconds } of answers) if (provider !== PROVIDER_ID) expect(milliseconds).toBeLessThan(AT_ONCE_MILLISECONDS);
+}
+
+beforeEach(() => rmSync(storage(), { force: true }));
+
+beforeAll(async () => {
+  realBefore = await realOpencodeFiles(REAL_HOME);
+  realSpisorPlaces = await realPlaces(process.env);
+  realSpisorBefore = await filesUnder(realSpisorPlaces);
+  home = await homeWithEntry(async (stage) => [{ manifest: providerManifest(), entry_source: await bundledProvider(join(stage, PROVIDER)), settings: {} }]);
+  copyFileSync(join(REPOSITORY, "test", DRIVER), join(home.base, DRIVER));
+  shortenedBound(home, "START_BOUND_MILLISECONDS", START_BOUND_MILLISECONDS);
+  shortenedBound(home, "SETTLE_MILLISECONDS", SETTLE_MILLISECONDS);
+}, SETUP_TIMEOUT_MILLISECONDS);
+
+afterAll(async () => {
+  try {
+    expect(await leakedFiles(REAL_HOME, realBefore, basename(home.base))).toEqual([]);
+    expect(changedFiles(realSpisorBefore, await filesUnder(realSpisorPlaces))).toEqual([]);
+    expect(userPathEntriesUnder(home.base)).toEqual([]);
+  } finally {
+    home?.remove();
+  }
+}, SETUP_TIMEOUT_MILLISECONDS);
+
+const RUNTIMES: Array<[string, () => string, string[]]> = [
+  ["Node", () => process.execPath, []],
+  ["Bun with auto-install off", bunBinary, ["--no-install"]],
+];
+
+describe.sequential("the entry the loader writes into OpenCode's plugins folder", () => {
+  it.each(RUNTIMES)("starts the host under %s beside OpenCode, keeps the models it offers and lists them at once the next time", async (_runtime, program, programArguments) => {
+    const first = await loaded(program(), programArguments);
+    const second = await loaded(program(), programArguments);
+
+    expect(first.id).toBe("opencode-loader");
+    for (const report of [first, second]) {
+      expectOthersAtOnce(report);
+      expect(report.ours.outcome).toBe(SERVED);
+    }
+    expect([first.listedAtOnce, second.listedAtOnce]).toEqual([[], [MODEL]]);
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("keeps of a model nothing but what OpenCode lists of it: no key, no address", async () => {
+    await loaded(process.execPath, []);
+
+    const kept = keptText();
+    expect(Object.keys(JSON.parse(kept) as object).sort()).toEqual(["earlier", "format", "models", "name", "providerID"]);
+    expect(kept).not.toMatch(/https?:|sk-ant|apiKey|settings/);
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("has OpenCode ask this loader for a prompt that names no model when the one it would pick is this loader's, and only then", async () => {
+    const report = await loaded<Record<string, string>>(process.execPath, [], ["unnamed"]);
+    expect(report).toMatchObject({ configured: "forebay", lastUsed: "forebay", ownBeforeLastUsed: "own" });
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("has a prompt sent while the host starts go to the model that was chosen, and to none that nobody chose without a word", async () => {
+    await expectCases([
+      ["a free model that the app names", { by: "app 2.6.6", takes: "free" }, "free, sent"],
+      ["one, once this loader was used", { by: "app 2.6.6", takes: "free" }, "refused: took it while opencode-loader started"],
+      ["a model of ours that the app names", { by: "app 2.6.6", takes: "ours" }, "forebay, served"],
+      ["one, the configured model being ours", { by: "app 2.5.1", takes: "free", configured: "ours" }, "refused: took it while opencode-loader started"],
+      ["one, the configured model being the user's", { by: "app 2.6.6", takes: "free", configured: "own" }, "free, sent"],
+      ["one that was used last", { by: "app 2.5.1", takes: "free", lastUsed: "free" }, "free, sent"],
+      ["one of a connected account", { by: "app 2.6.6", takes: "free", account: "connected" }, "free, sent"],
+      ["one the user configured a key for", { by: "app 2.6.6", takes: "free", account: "configured" }, "free, sent"],
+      ...THEIRS_FROM_THE_APP,
+      ["a free model the terminal took", { by: "terminal", takes: "free" }, "free, sent"],
+      ["one, the configured model being ours", { by: "terminal", takes: "free", configured: "ours" }, "forebay, served"],
+      ["one, the configured model being the user's", { by: "terminal", takes: "free", configured: "own" }, "own, sent"],
+      ["one picked in this server's time", { by: "terminal", takes: "free", configured: "ours", picked: ["free"] }, "free, sent"],
+      ["one picked before", { by: "terminal", takes: "free", configured: "ours", picked: ["free"], pickedBefore: true }, "forebay, served"],
+      ["the user's model the terminal took", { by: "terminal", takes: "own", configured: "ours" }, "forebay, served"],
+      ["the user's model that was picked before", { by: "terminal", takes: "own", configured: "ours", picked: ["ours", "own"], pickedBefore: true }, "own, sent"],
+      ["the user's model, the configured one being nobody's", { by: "terminal", takes: "own", configured: "unknown" }, "own, sent"],
+      ["a model named to run", { by: "run", takes: "free", configured: "ours" }, "free, sent"],
+      ["none named to run, ours being used last", { by: "run", lastUsed: "ours" }, "forebay, served"],
+      ["none named to run", { by: "run" }, "free, sent"],
+    ]);
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("holds no model the user picked when the host does not come, and tells once of one that nobody chose", async () => {
+    const restore = replacedInProcessEntry(home, () => NO_HOST);
+    try {
+      await expectCases([
+        ...THEIRS_FROM_THE_APP,
+        ["a free model that the app names", { by: "app 2.6.6", takes: "free" }, "refused: took it while opencode-loader does not run"],
+        ["one, the configured model being the user's", { by: "app 2.6.6", takes: "free", configured: "own" }, "free, sent"],
+        ["a free model that the app names", { by: "app 2.5.1", takes: "free" }, "refused: took it while opencode-loader does not run"],
+        ["one in the next session", { by: "app 2.6.6", takes: "free", follows: true }, "free, sent"],
+        ["another of the same vendor's in the terminal", { by: "terminal", takes: "another free", follows: true }, "free, sent"],
+        ["one after the configured model changed", { by: "terminal", takes: "free", configured: "unknown", follows: true }, "refused: took it while opencode-loader does not run"],
+        ["a free model the terminal took", { by: "terminal", takes: "free" }, "refused: took it while opencode-loader does not run"],
+        ["one picked before", { by: "terminal", takes: "free", picked: ["free"], pickedBefore: true }, "free, sent"],
+        ["one, the configured model being ours", { by: "terminal", takes: "free", configured: "ours" }, "forebay, no host today"],
+        ["one of a connected account", { by: "terminal", takes: "free", account: "connected" }, "free, sent"],
+        ["none named to run", { by: "run" }, "refused: took it while opencode-loader does not run"],
+        ["none named to run again", { by: "run", follows: true }, "free, sent"],
+      ]);
+    } finally {
+      restore();
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("lets no free model answer for the configured one of ours, though the user was told of its vendor before", async () => {
+    const inTheTerminal = { by: "terminal", takes: "free", configured: "ours", follows: true };
+    const restore = replacedInProcessEntry(home, () => NO_HOST);
+    try {
+      await expectCases([
+        ["a free model that the app names", { by: "app 2.6.6", takes: "free", configured: "ours" }, "refused: took it while opencode-loader does not run"],
+        ["one in the app again", { by: "app 2.5.1", takes: "free", configured: "ours", follows: true }, "free, sent"],
+        ["one the terminal took", inTheTerminal, "forebay, no host today"],
+        ["none named to run", { by: "run", configured: "ours", follows: true }, "forebay, no host today"],
+      ]);
+    } finally {
+      restore();
+    }
+    const restoreFast = replacedInProcessEntry(home, startAfterASecond);
+    try {
+      await expectCases([["one the terminal took while the host starts", inTheTerminal, "forebay, served"]]);
+    } finally {
+      restoreFast();
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("holds up no model of the user's for a start that never ends", async () => {
+    const restore = replacedInProcessEntry(home, () => "export function startHost() {\n  return new Promise(() => {});\n}\n");
+    try {
+      await expectCases([
+        ...THEIRS_FROM_THE_APP,
+        ["the user's model that the app names, the configured one being nobody's", { by: "app 2.6.6", takes: "own", configured: "unknown" }, "own, sent"],
+        ["the user's model the terminal took", { by: "terminal", takes: "own" }, "own, sent"],
+        ["the user's model that was picked before, the configured one being nobody's", { by: "terminal", takes: "own", configured: "unknown", picked: ["own"], pickedBefore: true }, "own, sent"],
+        ["a model named to run that nobody has", { by: "run", takes: "unknown" }, "only-the-host-knows, not listed"],
+      ]);
+    } finally {
+      restore();
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("leaves every model alone while none of its providers offers one", async () => {
+    const restore = replacedInProcessEntry(home, () => HOST_WITHOUT_MODELS);
+    try {
+      await expectCases([
+        ...THEIRS_FROM_THE_APP.filter(([, given]) => !("configured" in given)),
+        ["a free model that the app names", { by: "app 2.6.6", takes: "free" }, "free, sent"],
+        ["a free model the terminal took", { by: "terminal", takes: "free" }, "free, sent"],
+        ["the user's model that the app names, the configured one being ours", { by: "app 2.6.6", takes: "own", configured: "ours" }, "own, sent"],
+      ]);
+    } finally {
+      restore();
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("holds nothing while the user has this loader's front door disabled", async () => {
+    await setLoaderSetting(home, "plugins.opencode-proxy.enabled", false);
+    try {
+      await expectCases([
+        ...THEIRS_FROM_THE_APP,
+        ["a free model that the app names", { by: "app 2.6.6", takes: "free" }, "free, sent"],
+        ["a free model the terminal took", { by: "terminal", takes: "free" }, "free, sent"],
+        ["none named to run", { by: "run" }, "free, sent"],
+      ]);
+    } finally {
+      await setLoaderSetting(home, "plugins.opencode-proxy.enabled", true);
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("tells again of a model nobody chose once the host ran in between, but not in every new server", async () => {
+    const untold: NamedCase = ["a free model the terminal took", { by: "terminal", takes: "free", follows: true }, "refused: took it while opencode-loader does not run"];
+    const restore = replacedInProcessEntry(home, () => NO_HOST);
+    try {
+      await expectCases([untold]);
+      await expectCases([[untold[0], untold[1], "free, sent"]]);
+    } finally {
+      restore();
+    }
+    await expectCases([["a model of ours", { by: "terminal", takes: "ours", follows: true }, "forebay, served"]]);
+    const restoreAgain = replacedInProcessEntry(home, () => NO_HOST);
+    try {
+      await expectCases([untold]);
+    } finally {
+      restoreAgain();
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("takes a prompt sent again for a yes to the model nobody chose only once its refusal can have been read", async () => {
+    const restore = replacedInProcessEntry(home, () => NO_HOST);
+    try {
+      const { outcomes } = await loaded<{ outcomes: string[] }>(process.execPath, [], ["sentAgain", "3500"]);
+      const refusal = expect.stringContaining("by sending the prompt again") as string;
+      expect(outcomes).toEqual([refusal, refusal, "sent"]);
+    } finally {
+      restore();
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it.each(RUNTIMES)("under %s keeps one host for every project folder and reload, stops it with the last, and starts the next only then", async (_runtime, program, programArguments) => {
+    const restore = replacedInProcessEntry(home, countingStart);
+    try {
+      const report = await loaded<{ outcomes: string[] }>(program(), programArguments, ["folders"]);
+      expect(report.outcomes).toEqual(Array.from({ length: 5 }, () => SERVED));
+      expect(report.hosts).toMatchObject({ starts: 3, stops: 3, mostAtOnce: 1 });
+    } finally {
+      restore();
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("starts one host though folders come and go before it is up", async () => {
+    const restore = replacedInProcessEntry(home, countingStart);
+    try {
+      const report = await loaded<{ outcome: string }>(process.execPath, [], ["quick"]);
+      expect(report.outcome).toBe(SERVED);
+      expect(report.hosts).toMatchObject({ starts: 1, stops: 0 });
+    } finally {
+      restore();
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("answers a request that waited while its folder unloaded", async () => {
+    const report = await loaded<{ waited: string; milliseconds: number }>(process.execPath, [], ["waiting"]);
+    expect(report.waited).toBe(SERVED);
+    expect(report.milliseconds).toBeLessThan(AT_ONCE_MILLISECONDS);
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("asks no provider for a request interrupted at any point of its wait", async () => {
+    const restore = replacedInProcessEntry(home, () => HOST_THAT_WAITS);
+    try {
+      const { before, unloaded, meanwhile } = await loaded<{ before: string; unloaded: string; meanwhile: string[] }>(process.execPath, [], ["interrupted"]);
+      const ended = "OpenCode ended the request";
+      expect({ before, unloaded, meanwhile }).toEqual({ before: ended, unloaded: ended, meanwhile: meanwhile.map(() => ended) });
+      expect(meanwhile.length).toBeGreaterThan(1);
+    } finally {
+      restore();
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("keeps the host while a request runs that began before an unload, for the folder loaded again too", async () => {
+    const restore = replacedInProcessEntry(home, () => HOST_WITH_A_RUNNING_REQUEST);
+    try {
+      const report = await loaded(process.execPath, [], ["running"]);
+      expect(report).toMatchObject({ stopsWhileRunning: 0, listedAtOnce: [MODEL], outcome: "served by the host", starts: 1 });
+      expect((report as unknown as Asked).milliseconds).toBeLessThan(AT_ONCE_MILLISECONDS);
+    } finally {
+      restore();
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("refuses a kept model once its provider had its time to bring it back, and keeps it no longer", async () => {
+    await loaded(process.execPath, []);
+    const kept = keptNow();
+    keepText(JSON.stringify({ ...kept, models: [...kept.models, { ...kept.models[0], id: "claude-gone" }] }));
+
+    const report = await loaded<{ listedAtOnce: string[]; outcome: string }>(process.execPath, [], ["gone", "claude-gone"]);
+
+    expect(report.listedAtOnce).toEqual([MODEL, "claude-gone"]);
+    expect(report.outcome).toMatch(/none of its providers offers claude-gone[^]*spisor-host action opencode-loader/);
+    expect(keptIds()).toEqual([MODEL]);
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it.each<[string, (kept: KeptList) => unknown]>([
+    ["of another format", (kept) => ({ ...kept, format: 0 })],
+    ["that is no list at all", () => 7],
+    ["without a name", ({ name: _name, ...kept }) => kept],
+    ["whose earlier providers are no ids", (kept) => ({ ...kept, earlier: [null] })],
+    ["with an empty entry", (kept) => ({ ...kept, models: [...kept.models, null] })],
+    ["with an entry that is an id alone", (kept) => ({ ...kept, models: [...kept.models, { id: "claude-old" }] })],
+    ["with an entry that lacks a field of a field", (kept) => ({ ...kept, models: [{ ...kept.models[0], time: {} }] })],
+    ["with an entry whose field holds another kind", (kept) => ({ ...kept, models: [{ ...kept.models[0], variants: [null] }] })],
+    ["with a model of another provider", (kept) => ({ ...kept, models: [{ ...kept.models[0], providerID: "own" }] })],
+  ])("takes no list %s, and writes it anew", async (_what, damaged) => {
+    await loaded(process.execPath, []);
+    const whole = keptText();
+    keepText(JSON.stringify(damaged(JSON.parse(whole) as KeptList)));
+
+    const report = await loaded(process.execPath, []);
+
+    expect(report).toMatchObject({ listedAtOnce: [], own: { outcome: "sent" }, ours: { outcome: SERVED } });
+    expect(keptText()).toBe(whole);
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("answers a request for a model nobody offers though its folder unloads while it waits", async () => {
+    const report = await loaded<Asked>(process.execPath, [], ["unloading"]);
+    expect(report.outcome).toContain("none of its providers offers claude-gone");
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("still takes a model last used under an earlier provider id for its own, and serves or refuses it", async () => {
+    await loaded(process.execPath, []);
+    const kept = keptNow();
+    const models = kept.models.map((model) => ({ ...model, providerID: "former" }));
+    keepText(JSON.stringify({ ...kept, providerID: "former", name: "former", models }));
+
+    for (let start = 0; start < 2; start++) {
+      const report = await loaded<Record<"atOnce" | "later" | "gone", Asked>>(process.execPath, [], ["renamed", "former"]);
+      expect(report.atOnce).toMatchObject({ provider: "former", outcome: SERVED });
+      expect(report.later).toMatchObject({ provider: "former", outcome: SERVED });
+      expect(report.gone).toMatchObject({ provider: "former", outcome: expect.stringContaining("none of its providers offers claude-gone") as string });
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("leaves a provider of the user's that has its id to them, lists nothing under it, and says so", async () => {
+    const restore = replacedInProcessEntry(home, countingStart);
+    try {
+      const report = await loaded<TheirsReport>(process.execPath, [], ["theirs", PROVIDER_ID]);
+      for (const asked of [report.atOnce, report.later]) expect(asked).toMatchObject({ provider: PROVIDER_ID, outcome: "sent" });
+      expect([report.listedAtOnce, report.listed]).toEqual([["m"], ["m"]]);
+      expect(report.stderr).toContain("opencode.providerId");
+    } finally {
+      restore();
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("lists nothing under the user's id either when OpenCode reads their providers only after the host is up", async () => {
+    const report = await loaded<TheirsReport>(process.execPath, [], ["theirsLater", PROVIDER_ID]);
+    expect([report.listedAtOnce, report.listed]).toEqual([["m"], ["m"]]);
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("answers for no provider of the user's whose id it had before", async () => {
+    await loaded(process.execPath, []);
+    const kept = keptNow();
+    keepText(JSON.stringify({ ...kept, providerID: "former", models: [] }));
+    const restore = replacedInProcessEntry(home, countingStart);
+    try {
+      const report = await loaded<TheirsReport>(process.execPath, [], ["theirs", "former"]);
+      for (const asked of [report.atOnce, report.later]) expect(asked).toMatchObject({ provider: "former", outcome: "sent" });
+      expect([report.listedAtOnce, report.listed]).toEqual([["m"], ["m"]]);
+    } finally {
+      restore();
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("says so when OpenCode no longer tells which model it takes for a prompt", async () => {
+    const report = await loaded<Asked>(process.execPath, [], ["untold"]);
+    expect(report.provider).toBe("own");
+    expect(report.stderr).toContain("no sessions are told");
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("answers with C's reason, naming the setting, when the front door the standard requires is disabled", async () => {
+    await setLoaderSetting(home, "plugins.opencode-proxy.enabled", false);
+    try {
+      const report = await loaded(process.execPath, []);
+      expectRefused(report, "plugins.opencode-proxy.enabled");
+      expect(report.stderr).toContain("plugins.opencode-proxy.enabled");
+    } finally {
+      await setLoaderSetting(home, "plugins.opencode-proxy.enabled", true);
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("answers with the reason once the bundle's koffi is gone, which Bun never fetches", async () => {
+    const koffi = join(installedLanguageHost(home), "node_modules", "koffi");
+    renameSync(koffi, `${koffi}.away`);
+    try {
+      expectRefused(await loaded(bunBinary(), ["--no-install"]), "koffi");
+    } finally {
+      renameSync(`${koffi}.away`, koffi);
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("tells of a start and of a front door that never answer after the bound, holding up nothing else, and serves once a later start does", async () => {
+    const restore = replacedInProcessEntry(home, hangingStart);
+    try {
+      const { outcomes } = await loaded<{ outcomes: { own: number; milliseconds: number; outcome: string }[] }>(process.execPath, [], ["again", "3"]);
+      expect(outcomes.map(({ outcome }) => outcome)).toEqual([
+        expect.stringContaining("the host did not start within 8 seconds"),
+        expect.stringContaining("opencode-proxy did not set up within 8 seconds"),
+        SERVED,
+      ]);
+      expect(outcomes[0]!.milliseconds).toBeGreaterThan(START_BOUND_MILLISECONDS / 2);
+      for (const { own } of outcomes) expect(own).toBeLessThan(AT_ONCE_MILLISECONDS);
+    } finally {
+      restore();
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+});

@@ -1,0 +1,22 @@
+name: Promote to Development
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - '*'
+      - '!v*'
+      - '!gh-v*'
+permissions:
+  contents: write
+  id-token: write
+jobs:
+  test:
+    uses: intisy/workflows/.github/workflows/test.yml@main
+
+  promote:
+    needs: test
+    uses: intisy/workflows/.github/workflows/promote.yml@main
+    with:
+      into: development
+    permissions:
+      contents: write

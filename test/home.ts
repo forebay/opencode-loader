@@ -1,0 +1,215 @@
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { bundlePlugin } from "@weivel/typescript/bundle";
+import type { BoundDefinition } from "@weivel/typescript/host";
+import { describedLibrary } from "@weivel/typescript/testing";
+import {
+  FOREBAY_LIBRARY,
+  FOREBAY_LIBRARY_BINARIES,
+  LIBRARY_BUNDLES,
+  LOADER_BUNDLE,
+  REPOSITORY,
+  RUNTIME_TESTING,
+  SIBLINGS,
+  sharedLibraryName,
+} from "../scripts/library-build.ts";
+
+export const LOADER = "opencode-loader";
+export const LANGUAGE = "typescript";
+export const FRONT_DOOR = "opencode-proxy";
+
+const STANDARD = JSON.parse(readFileSync(join(REPOSITORY, "standard.json"), "utf8")) as { application: Record<string, unknown> };
+const APPLICATION_LAYER = 1;
+
+/** Where the front door sends what no provider serves, on this machine and closed, so that no test reaches a vendor. */
+export const NO_UPSTREAM = "http://127.0.0.1:9";
+
+interface PluginManifest {
+  id: string;
+  version: string;
+  entry: string;
+  bundle: { entry: string };
+}
+
+/** A plugin a home is laid out with: its plugin.json, its bundle and its settings. */
+export interface Install {
+  manifest: Record<string, unknown>;
+  entry_source: string;
+  settings: Record<string, unknown>;
+}
+
+interface LaidOutHome {
+  variables: Array<{ name: string; value: string }>;
+  home: string;
+  installs: Array<{ settings_file: string }>;
+}
+
+/** A temp machine holding a runtime home with the loader's entry written into OpenCode's config folder. */
+export interface Home {
+  base: string;
+  /** The places runtime-testing set, as a process started in the home inherits them. */
+  places: Record<string, string>;
+  /** The loader's application home, OpenCode's config folder, which holds the written entry. */
+  opencodeConfig: string;
+  entry: string;
+  /** The settings file of the front door. */
+  frontDoorSettings: string;
+  remove(): void;
+}
+
+/** forebay-library as a hinted library folder: its declaration, its binary and its contract schemas. */
+function stagedForebayLibrary(stage: string): { directory: string; binary: string } {
+  const directory = join(stage, "forebay-library");
+  const binary = join(directory, sharedLibraryName("forebay_library"));
+  mkdirSync(directory, { recursive: true });
+  copyFileSync(join(FOREBAY_LIBRARY, "library.json"), join(directory, "library.json"));
+  copyFileSync(join(FOREBAY_LIBRARY_BINARIES, sharedLibraryName("forebay_library")), binary);
+  cpSync(join(FOREBAY_LIBRARY, "contracts"), join(directory, "contracts"), { recursive: true });
+  return { directory, binary };
+}
+
+/** The front door checked out at siblings/opencode-proxy, its manifest and its entry bundled into `stage`. */
+async function frontDoorInstall(stage: string): Promise<Install> {
+  const source = join(SIBLINGS, FRONT_DOOR);
+  const manifest = JSON.parse(readFileSync(join(source, "plugin.json"), "utf8")) as PluginManifest;
+  const bundle = await bundlePlugin(join(source, manifest.bundle.entry), join(stage, FRONT_DOOR));
+  return { manifest: { ...manifest }, entry_source: bundle, settings: { upstream: NO_UPSTREAM } };
+}
+
+/** Calls `use` with runtime-testing's service, then unloads it. */
+async function withRuntimeTesting<Answer>(use: (testing: BoundDefinition) => Promise<Answer>): Promise<Answer> {
+  const testing = describedLibrary(RUNTIME_TESTING);
+  try {
+    return await use(testing.described.get("runtime.testing")!);
+  } finally {
+    await testing.close();
+  }
+}
+
+/** Calls `use` with runtime's services, then unloads runtime. */
+async function withRuntime<Answer>(use: (described: ReadonlyMap<string, BoundDefinition>) => Promise<Answer>): Promise<Answer> {
+  const runtime = describedLibrary(join(LIBRARY_BUNDLES, "runtime"));
+  try {
+    return await use(runtime.described);
+  } finally {
+    await runtime.close();
+  }
+}
+
+/**
+ * Lays the home out with the loader's own bundle as the registered host, so a start reads the standard that requires
+ * the front door, the staged typescript-host, and the front door and `plugins` installed and enabled.
+ */
+async function laidOut(base: string, stage: string, plugins: readonly Install[]): Promise<LaidOutHome> {
+  const runtime = join(LIBRARY_BUNDLES, "runtime");
+  const forebayLibrary = stagedForebayLibrary(stage);
+  const installs = [await frontDoorInstall(stage), ...plugins];
+  return withRuntimeTesting(
+    async (testing) =>
+      (await testing.lay_out_home!({
+        argument: {
+          base,
+          host_id: LOADER,
+          installs,
+          libraries: [
+            { id: "runtime", version: null, directory: runtime, binary: join(runtime, sharedLibraryName("runtime")) },
+            { id: "forebay-library", version: null, ...forebayLibrary },
+          ],
+          holder: 0,
+          layers: [],
+          items: [join(LIBRARY_BUNDLES, "typescript-host"), LOADER_BUNDLE],
+        },
+      })) as LaidOutHome,
+  );
+}
+
+/** Writes the entry standard.json declares through runtime's install.entry, the call an install makes. */
+function writtenEntry(places: Record<string, string>, opencodeConfig: string): Promise<void> {
+  return withRuntime(async (described) => {
+    const answer = (await described.get("install")!.entry!({
+      argument: { state: places.SPISOR_STATE, cache: places.SPISOR_CACHE, loader: LOADER, home: opencodeConfig, application: STANDARD.application, language: LANGUAGE },
+    })) as { written: number };
+    if (answer.written !== 1) throw new Error(`install.entry wrote no entry: ${JSON.stringify(answer)}`);
+  });
+}
+
+/**
+ * Lays out a runtime home under the system's temporary folder through runtime-testing, then writes the loader's entry
+ * into the loader's application home as an install would. `plugins` bundles the plugins it holds beside the front door
+ * into the folder it is given.
+ */
+export async function homeWithEntry(plugins: (stage: string) => Promise<Install[]> = async () => []): Promise<Home> {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "ocl-in-process-")));
+  const remove = (): void => rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+  try {
+    const home = join(base, "home");
+    const stage = join(base, "stage");
+    mkdirSync(home);
+    mkdirSync(stage);
+    const laid = await laidOut(home, stage, await plugins(stage));
+    const places = Object.fromEntries(laid.variables.map((variable) => [variable.name, variable.value]));
+    await writtenEntry(places, laid.home);
+    const entry = join(laid.home, "plugins", `spisor-${LOADER}.js`);
+    return { base, places, opencodeConfig: laid.home, entry, frontDoorSettings: laid.installs[0]!.settings_file, remove };
+  } catch (error) {
+    remove();
+    throw error;
+  }
+}
+
+/** Writes a setting of the loader's own into its application layer, as a user editing its settings file would. */
+export function setLoaderSetting(home: Home, key: string, value: unknown): Promise<void> {
+  return withRuntime(async (described) => {
+    await described.get("settings")!.set!({ scope: { home: home.opencodeConfig, portable: home.places.SPISOR_HOME }, change: { key, value, layer: APPLICATION_LAYER } });
+  });
+}
+
+/** Shortens a bound the written entry waits out, so that a test need not. */
+export function shortenedBound(home: Home, name: "START_BOUND_MILLISECONDS" | "SETTLE_MILLISECONDS", milliseconds: number): void {
+  const text = readFileSync(home.entry, "utf8");
+  const shortened = text.replace(new RegExp(`(const ${name} = )\\d+`), `$1${milliseconds}`);
+  if (shortened === text) throw new Error(`${home.entry} names no other ${name}`);
+  writeFileSync(home.entry, shortened);
+}
+
+/** The installed typescript-host bundle the in-process entry loads: its folder in the home's cache. */
+export function installedLanguageHost(home: Home): string {
+  const hint = JSON.parse(readFileSync(join(home.places.SPISOR_CACHE!, "hosts", "typescript-host.json"), "utf8")) as { host: string };
+  return join(home.places.SPISOR_CACHE!, "bundles", "typescript-host", hint.host);
+}
+
+/** The files in `state` that record a run of the loader's host, a killed one's until the next start reads them. */
+export function runRecords(state: string): string[] {
+  const folder = join(state, "bundles", "runs", LOADER);
+  return existsSync(folder) ? readdirSync(folder) : [];
+}
+
+/** The runs in `state` that runtime takes for living, as every start asks, which deletes the records of the others. */
+export function liveRuns(state: string): Promise<unknown[]> {
+  return withRuntime(async (described) => ((await described.get("processes")!.live_runs!({ argument: { state } })) as { runs: unknown[] }).runs);
+}
+
+/** Records a run of the loader's host in this process, which lives. */
+export function recordRunHere(state: string): Promise<void> {
+  return withRuntime(async (described) => {
+    await described.get("processes")!.record_run!({ argument: { state, host_id: LOADER, run: [{ id: LOADER, version: "1.0.0" }] } });
+  });
+}
+
+/** Points the installed typescript-host bundle's in-process entry at a module of `source`, until the answer is called. */
+export function replacedInProcessEntry(home: Home, source: (original: string) => string): () => void {
+  const bundle = installedLanguageHost(home);
+  const path = join(bundle, "host.json");
+  const text = readFileSync(path, "utf8");
+  const manifest = JSON.parse(text) as { inProcessEntry: string };
+  writeFileSync(join(bundle, "replaced.mjs"), source(manifest.inProcessEntry));
+  writeFileSync(path, JSON.stringify({ ...manifest, inProcessEntry: "replaced.mjs" }));
+  return () => writeFileSync(path, text);
+}
+
+/** The real places and secrets file a host given `environment` and no home resolves, as runtime's places answer them. */
+export function realPlaces(environment: NodeJS.ProcessEnv): Promise<string[]> {
+  const variables = Object.entries(environment).flatMap(([name, value]) => (value === undefined ? [] : [{ name, value }]));
+  return withRuntimeTesting(async (testing) => ((await testing.real_places!({ argument: { environment: variables } })) as { paths: string[] }).paths);
+}

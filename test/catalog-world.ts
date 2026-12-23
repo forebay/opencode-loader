@@ -1,0 +1,100 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import type { SpawnSyncReturns } from "node:child_process";
+import { copyFileSync, cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { bundlePlugin } from "@weivel/typescript/bundle";
+import {
+  FOREBAY_LIBRARY,
+  FOREBAY_LIBRARY_BINARIES,
+  LIBRARY_BUNDLES,
+  LOADER_BUNDLE,
+  SIBLINGS,
+  SPISOR_HOST,
+  STAGE_BUNDLE,
+  sharedLibraryName,
+} from "../scripts/library-build.ts";
+import { FRONT_DOOR, NO_UPSTREAM } from "./home.js";
+import { bundledProvider, providerManifest } from "./provider.js";
+
+const RUN_TIMEOUT_MILLISECONDS = 180000;
+
+/** A temp machine: its base directory and the environment every process of the test runs with. */
+export interface World {
+  base: string;
+  environment: Record<string, string>;
+}
+
+function platformKey(): string {
+  return execFileSync(STAGE_BUNDLE, ["platform"], { encoding: "utf8" }).trim();
+}
+
+/** forebay-library as a catalog folder: its declaration, its binary and its contract schemas. */
+function stagedForebayLibrary(stage: string): string {
+  const directory = join(stage, "forebay-library");
+  mkdirSync(directory, { recursive: true });
+  copyFileSync(join(FOREBAY_LIBRARY, "library.json"), join(directory, "library.json"));
+  copyFileSync(join(FOREBAY_LIBRARY_BINARIES, sharedLibraryName("forebay_library")), join(directory, sharedLibraryName("forebay_library")));
+  cpSync(join(FOREBAY_LIBRARY, "contracts"), join(directory, "contracts"), { recursive: true });
+  return directory;
+}
+
+/** A plugin as a catalog folder: its plugin.json, and `bundle` at the entry it names. */
+function stagedPlugin(stage: string, id: string, manifest: { entry: string }, bundle: string): string {
+  const directory = join(stage, id);
+  mkdirSync(dirname(join(directory, manifest.entry)), { recursive: true });
+  copyFileSync(bundle, join(directory, manifest.entry));
+  writeFileSync(join(directory, "plugin.json"), JSON.stringify(manifest));
+  return directory;
+}
+
+async function stagedFrontDoor(stage: string): Promise<string> {
+  const source = join(SIBLINGS, FRONT_DOOR);
+  const manifest = JSON.parse(readFileSync(join(source, "plugin.json"), "utf8")) as { entry: string; bundle: { entry: string }; config: { defaults: Record<string, unknown> } };
+  manifest.config.defaults.upstream = NO_UPSTREAM;
+  return stagedPlugin(stage, FRONT_DOOR, manifest, await bundlePlugin(join(source, manifest.bundle.entry), join(stage, "bundled", FRONT_DOOR)));
+}
+
+/** Runs spisor-host with `parameters` in the world's environment, answering the whole run. */
+export function spisorHost(world: World, parameters: string[]): SpawnSyncReturns<string> {
+  return spawnSync(SPISOR_HOST, parameters, { cwd: world.base, env: world.environment, encoding: "utf8", timeout: RUN_TIMEOUT_MILLISECONDS });
+}
+
+/** Runs spisor-host, refusing anything but a success. */
+export function checkedSpisorHost(world: World, parameters: string[]): string {
+  const run = spisorHost(world, parameters);
+  if (run.status === 0) return run.stdout;
+  throw new Error(`spisor-host ${parameters.join(" ")} answered ${run.status}: ${run.stdout}\n${run.stderr}\n${run.error?.message ?? ""}`);
+}
+
+/**
+ * Builds a local catalog of the library's spisor-host, runtime and typescript-host bundles, forebay-library, this
+ * loader's bundle, opencode-proxy and the test provider under `settings`, answering its index.
+ */
+export async function builtCatalog(world: World, settings: Record<string, unknown>): Promise<string> {
+  const stage = join(world.base, "stage");
+  mkdirSync(stage, { recursive: true });
+  const platform = platformKey();
+  const provider = stagedPlugin(stage, "test-provider", providerManifest(settings), await bundledProvider(join(stage, "bundled", "provider")));
+  const catalog = join(world.base, "catalog");
+  checkedSpisorHost(world, [
+    "catalog",
+    "build",
+    "--plugin",
+    await stagedFrontDoor(stage),
+    "--plugin",
+    provider,
+    "--host",
+    `${join(LIBRARY_BUNDLES, "spisor-host")}@${platform}`,
+    "--host",
+    `${join(LIBRARY_BUNDLES, "typescript-host")}@${platform}`,
+    "--host",
+    LOADER_BUNDLE,
+    "--library",
+    `runtime=${join(LIBRARY_BUNDLES, "runtime")}@${platform}`,
+    "--library",
+    `forebay-library=${stagedForebayLibrary(stage)}@${platform}`,
+    "--out",
+    catalog,
+  ]);
+  return join(catalog, "catalog.json");
+}
