@@ -99,6 +99,24 @@
       ],
       "commit": "b0252815d46979b674fdc3a12a2bd14ded68ae61",
       "path": "siblings/opencode-proxy"
+    },
+    {
+      "id": "git:b279f7d0560a03a7a2cdc924367c9e4e6e6d1c91",
+      "at": [
+        "github:1273458748"
+      ],
+      "commit": "bcb54eacfbe17aa6e0b267aab240fa1896b82fb3",
+      "path": "siblings/provider-stub",
+      "nested": [
+        "forebay-library",
+        "forebay-library/library",
+        "core",
+        "standard",
+        "libffi",
+        "c",
+        "naula",
+        "download"
+      ]
     }
   ]
 }

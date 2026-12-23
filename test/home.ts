@@ -203,6 +203,13 @@ export function runRecords(state: string): string[] {
   return existsSync(folder) ? readdirSync(folder) : [];
 }
 
+/** The process running the layer of this loader in `language` beside the application, or undefined while none does. */
+export function layerProcess(state: string, language: string): number | undefined {
+  const path = join(state, "processes", `${LOADER}.${language}.json`);
+  if (!existsSync(path)) return undefined;
+  return (JSON.parse(readFileSync(path, "utf8")) as { pid: number | null }).pid ?? undefined;
+}
+
 /** The runs in `state` that runtime takes for living, as every start asks, which deletes the records of the others. */
 export function liveRuns(state: string): Promise<unknown[]> {
   return withRuntime(async (described) => ((await described.get("processes")!.live_runs!({ argument: { state } })) as { runs: unknown[] }).runs);
