@@ -15,12 +15,13 @@ import {
   startedServer,
   withoutCredentials,
   withVariables,
+  type OpencodeServer,
 } from "../siblings/opencode-proxy/test/fixtures/opencode-cli.js";
 import { OWN_ANSWER, OWN_MODEL, ownProvider, type OwnProvider } from "../siblings/opencode-proxy/test/fixtures/own-provider.js";
 import { leakedFiles, realOpencodeFiles } from "../siblings/opencode-proxy/test/fixtures/real-home.js";
 import { builtCatalog, checkedSpisorHost, spisorHost, type World } from "./catalog-world.js";
 import { endToEndRoot, liesUnderOnWindows } from "./end-to-end-gate.js";
-import { homeWithEntry, liveRuns, LOADER, recordRunHere, replacedInProcessEntry, runRecords, setLoaderSetting, shortenedBound, storeModelMap, type Home } from "./home.js";
+import { homeWithEntry, layerProcess, liveRuns, LOADER, recordRunHere, replacedInProcessEntry, runRecords, setLoaderSetting, shortenedBound, storeModelMap, type Home } from "./home.js";
 import { bundledProvider, MODEL, MODEL_REFERENCE, PROVIDER, providerManifest, SERVED } from "./provider.js";
 import { openedTerminal, recentIn, type Terminal } from "./terminal.js";
 import { APP_PROMPTS, desktopApp } from "./desktop-app.js";
@@ -42,6 +43,15 @@ const ASKED = ["run", "--title", "asked", "-m", MODEL_REFERENCE, "say hi"];
 const PROVIDER_ID = "forebay";
 const ASKED_NO_MODEL = ["run", "--title", "asked", "say hi"];
 const ASKED_OWN = ["run", "--title", "asked", "-m", OWN_MODEL, "say hi"];
+
+/** A provider written in C, which runs in a process of its own beside OpenCode, and what it answers. */
+const C_PROVIDER = "provider-stub";
+const C_SERVED = "served by stub-model";
+const ASKED_C = ["run", "--title", "asked", "-m", `${PROVIDER_ID}/stub-model`, "say hi"];
+/** Longer than another keeper takes to be started and another answer to come meanwhile. */
+const LONG_ANSWER_MILLISECONDS = 25000;
+/** How long what died may take to be replaced, or what nobody needs to end. */
+const REPAIR_BOUND_MILLISECONDS = 60000;
 
 const REAL_HOME = realpathSync(homedir());
 let realBefore: Map<string, string>;
@@ -86,6 +96,17 @@ function damageKept(environment: NodeJS.ProcessEnv): void {
 async function expectNothingLeft(version: string, base: string): Promise<void> {
   expect(processesOf(opencodeBinary(version))).toEqual([]);
   expect(await leakedFiles(REAL_HOME, realBefore, basename(base))).toEqual([]);
+}
+
+/** Those of `processes` that still run. */
+function runningOf(processes: readonly number[]): number[] {
+  return processes.filter((id) => {
+    try {
+      return process.kill(id, 0);
+    } catch {
+      return false;
+    }
+  });
 }
 
 describe.each(OPENCODE_VERSIONS)("the entry inside OpenCode %s, in a home laid out with a provider", (version) => {
@@ -555,4 +576,83 @@ describe.runIf(ROOT !== undefined).each(OPENCODE_VERSIONS.slice(-1))("opencode-l
     await expect.poll(() => liveRuns(state), { timeout: LAYER_BOUND_MILLISECONDS }).toEqual([]);
     expect(runRecords(state)).toEqual([]);
   }, TEST_TIMEOUT_MILLISECONDS);
+
+  describe("with a provider written in C", () => {
+    let server: OpencodeServer;
+    let state: string;
+    let project: string;
+    let providerFolder: string;
+
+    beforeAll(async () => {
+      checkedSpisorHost(world, ["install", "--catalog", catalog, "--plugin", C_PROVIDER]);
+      checkedSpisorHost(world, ["action", LOADER, C_PROVIDER, "login"]);
+      state = world.environment.SPISOR_STATE!;
+      project = join(world.base, "project");
+      providerFolder = join(world.environment.SPISOR_HOME!, "plugins", C_PROVIDER);
+      madeFolders(world.environment, [project]);
+      server = await startedServer(opencodeBinary(version), project, world.environment);
+    }, SETUP_TIMEOUT_MILLISECONDS);
+
+    afterAll(() => server?.kill());
+
+    const asked = () => server.run(ASKED_C, project, RUN_BOUND_MILLISECONDS);
+    const isServed = async (): Promise<boolean> => (await asked()).stdout.includes(C_SERVED);
+    const provider = (): number => layerProcess(state, "c")!;
+
+    /** The process that looks after the provider, by the record a running spisor-host keeps of itself. */
+    function keeper(): number | undefined {
+      return runningOf(readdirSync(join(state, "bundles", "runs", "spisor-host")).map((record) => Number.parseInt(record, 10))).at(0);
+    }
+
+    /** Has the provider take `milliseconds` for each answer it begins from now on. */
+    function answersTake(milliseconds: number): void {
+      writeFileSync(join(providerFolder, "config.json"), JSON.stringify({ latency_ms: milliseconds }));
+    }
+
+    it("serves a request through it, and again through another process of it once it was killed", async () => {
+      const first = await asked();
+      expect(first.stdout, first.stderr).toContain(C_SERVED);
+      const killed = provider();
+
+      process.kill(killed, "SIGKILL");
+
+      await expect.poll(isServed, { timeout: REPAIR_BOUND_MILLISECONDS }).toBe(true);
+      expect(provider()).not.toBe(killed);
+    }, TEST_TIMEOUT_MILLISECONDS);
+
+    it("answers a running request whole when what looks after it is killed, and only then has another host take over", async () => {
+      const accounts = (): string => readFileSync(join(providerFolder, "accounts.json"), "utf8");
+      const accountsBefore = accounts();
+      const hostsBefore = runRecords(state);
+      const killed = keeper()!;
+      let isAnswered = false;
+      answersTake(LONG_ANSWER_MILLISECONDS);
+      const long = asked().finally(() => (isAnswered = true));
+      await expect.poll(accounts, { timeout: RUN_BOUND_MILLISECONDS }).not.toBe(accountsBefore);
+      answersTake(0);
+
+      process.kill(killed, "SIGKILL");
+      await expect.poll(() => keeper() ?? killed, { timeout: REPAIR_BOUND_MILLISECONDS }).not.toBe(killed);
+      const other = await asked();
+
+      expect(other.stdout, other.stderr).toContain(C_SERVED);
+      expect(isAnswered).toBe(false);
+      expect(runRecords(state)).toEqual(hostsBefore);
+      const { stdout, stderr } = await long;
+      expect(stdout, stderr).toContain(C_SERVED);
+      await expect.poll(() => runRecords(state).filter((record) => !hostsBefore.includes(record)), { timeout: REPAIR_BOUND_MILLISECONDS }).toHaveLength(1);
+      await expect.poll(isServed, { timeout: REPAIR_BOUND_MILLISECONDS }).toBe(true);
+    }, TEST_TIMEOUT_MILLISECONDS);
+
+    it("leaves no process once OpenCode's server was killed", async () => {
+      const processes = [provider(), keeper()!];
+      expect(runningOf(processes)).toEqual(processes);
+
+      await server.kill();
+
+      await expect.poll(() => runningOf(processes), { timeout: REPAIR_BOUND_MILLISECONDS }).toEqual([]);
+      await expect.poll(() => liveRuns(state), { timeout: REPAIR_BOUND_MILLISECONDS }).toEqual([]);
+      await expectNothingLeft(version, world.base);
+    }, TEST_TIMEOUT_MILLISECONDS);
+  });
 });
