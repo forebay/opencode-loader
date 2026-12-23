@@ -676,19 +676,42 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
         expect(report.outcome).toBe("host 2");
       }, RUN_TIMEOUT_MILLISECONDS);
 
+      it("lets a front door that sets up after its host was stopped take nothing from the next", async () => {
+        shortenedBound(home, "STOP_BOUND_MILLISECONDS", 1000);
+        const report = await behaving<Asked & { later: string }>("stuckAtSwap", "(number) => ({ setUp: () => (number === 1 ? new Promise((resolve) => setTimeout(resolve, 4000)) : undefined) })");
+        expect(report).toMatchObject({ outcome: "host 2", later: "host 2" });
+      }, RUN_TIMEOUT_MILLISECONDS);
+
+      it("has the next host answer a request whose own was stopped and never judged it", async () => {
+        const report = await behaving<Asked>("waitingAtSwap", "(number) => ({ offers: number > 1, isBare: () => new Promise(() => {}) })");
+        expect(report.outcome).toBe("host 2");
+      }, RUN_TIMEOUT_MILLISECONDS);
+
+      it("starts no host beside one whose start takes longer than it may", async () => {
+        const report = await behaving<{ first: string; second: string }>("askedTwice", "(number) => ({ start: () => (number === 1 ? new Promise((resolve) => setTimeout(resolve, 13000)) : undefined) })");
+        expect(report).toMatchObject({ first: expect.stringContaining("the host did not start within 8 seconds") as string, second: "host 2" });
+        expect(report.hosts).toMatchObject({ mostAtOnce: 1 });
+      }, RUN_TIMEOUT_MILLISECONDS);
+
       it("closes the keeper when the last folder went before the start was refused", async () => {
         const report = await behaving<{ keeper: string }>("goneBeforeRefusal", '() => ({ start: () => new Promise((resolve, reject) => setTimeout(() => reject(new Error("no host today")), 1000)) })');
         expect(report.keeper).toBe("closed");
       }, RUN_TIMEOUT_MILLISECONDS);
 
-      it("keeps a keeper that needs longer than a start may take, so that a later prompt is served", async () => {
+      it.each([
+        ["never ready", 3600000, "host 1", 1],
+        ["ready later", START_BOUND_MILLISECONDS - 1000, "host 2", 2],
+      ])("starts the host without a keeper that is %s, and another once it is", async (_what, readyAfter, second, starts) => {
         restores.pop()!();
-        restores.push(replacedKeeper(home, keeper(sign(), START_BOUND_MILLISECONDS + 1000)));
-        const report = await behaving<{ first: string; second: string }>("slowKeeper", "() => ({})");
-        expect(report.first).toContain("the host did not start within 8 seconds");
-        expect(report.second).toMatch(/^host /);
+        restores.push(replacedKeeper(home, keeper(sign(), readyAfter)));
+        const report = await behaving("askedTwice", "() => ({})");
+        expect(report).toMatchObject({ first: "host 1", second, hosts: { starts, mostAtOnce: 1 } });
+      }, RUN_TIMEOUT_MILLISECONDS);
+
+      it("keeps the keeper for another try after a refused start", async () => {
+        const report = await behaving("askedTwice", '(number) => ({ start: () => { if (number === 1) throw new Error("no host today"); } })');
+        expect(report).toMatchObject({ first: expect.stringContaining("no host today") as string, second: "host 2" });
         expect(readFileSync(`${sign()}.log`, "utf8").split("started").length - 1).toBe(1);
-        expect(report.hosts).toMatchObject({ starts: 1, mostAtOnce: 1 });
       }, RUN_TIMEOUT_MILLISECONDS);
     });
 

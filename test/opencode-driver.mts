@@ -517,7 +517,9 @@ const scenarios: Record<string, () => Promise<object>> = {
     await pause(500);
     providerCame();
     await pause(500);
-    return { ...(await folder.asked(OURS)) };
+    const first = await folder.asked(OURS);
+    await pause(4000);
+    return { ...first, later: (await folder.asked(OURS)).outcome };
   },
   /** A folder that goes while a start is under way that is then refused. */
   async goneBeforeRefusal() {
@@ -527,12 +529,11 @@ const scenarios: Record<string, () => Promise<object>> = {
     await pause(2500);
     return { keeper: readFileSync(`${given!}.log`, "utf8").trim().split("\n").at(-1) };
   },
-  /** A prompt that is refused as the keeper is slow, and one after it, which is still served by what that keeper started. */
-  async slowKeeper() {
-    answersTake(0);
+  /** A prompt, and another once a refused start may be tried again. */
+  async askedTwice() {
     const folder = await Folder.of(await loaded());
     const first = (await folder.asked(OURS)).outcome;
-    await pause(2100);
+    await pause(4000);
     return { first, second: (await folder.asked(OURS)).outcome };
   },
   /** A folder that goes during a hold, and what then still keeps the process alive. */
