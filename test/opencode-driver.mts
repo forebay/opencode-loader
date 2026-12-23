@@ -484,14 +484,16 @@ const scenarios: Record<string, () => Promise<object>> = {
     answersTake(1500);
     const folder = await Folder.of(await loaded());
     await folder.asked(OURS);
-    providerCame();
     const outcomes = new Set<string>();
     const endAt = Date.now() + 12000;
     const agent = async (delay: number): Promise<void> => {
       await pause(delay);
       while (Date.now() < endAt) outcomes.add(await folder.requested(OURS));
     };
-    await Promise.all([agent(0), agent(500), agent(1000)]);
+    const agents = [agent(0), agent(500), agent(1000)];
+    await pause(1200);
+    providerCame();
+    await Promise.all(agents);
     await until(() => countedHosts().starts === 2);
     const after = await folder.requested(OURS);
     await folder.unload();
