@@ -230,7 +230,7 @@ const HOST_THAT_TAKES_ITS_TIME = `export async function startHost() {
 
 /**
  * A host that says what its `number` tells of it: one with `offers` lists the model, and `setUp`, `isBare` and `start`
- * are run by the front door's setup, by its `isBare` and before the start answers.
+ * are run by the front door's setup, by its `isBare` and before the start answers. It ends by itself with `ended`.
  */
 const HOST_BY_NUMBER = (behaviour: string): string => `const hosts = (globalThis.countedHosts ??= { starts: 0, stops: 0, mostAtOnce: 0 });
 const behaviour = ${behaviour};
@@ -239,7 +239,7 @@ export async function startHost() {
   hosts.mostAtOnce = Math.max(hosts.mostAtOnce, hosts.starts - hosts.stops);
   let stopped;
   const isStopped = new Promise((resolve) => (stopped = resolve));
-  const { offers = true, start, setUp, isBare = async () => true } = behaviour(number, isStopped);
+  const { offers = true, start, setUp, ended = new Promise(() => {}), isBare = async () => true } = behaviour(number, isStopped);
   await start?.();
   const frontDoor = async (context) => {
     await setUp?.();
@@ -252,7 +252,7 @@ export async function startHost() {
     hosts.stops += 1;
     stopped();
   };
-  return { ended: new Promise(() => {}), stop, service: () => Object.assign(frontDoor, { settled: () => undefined, isBare }) };
+  return { ended, stop, service: () => Object.assign(frontDoor, { settled: () => undefined, isBare }) };
 }
 `;
 
@@ -685,6 +685,37 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
       it("has the next host answer a request whose own was stopped and never judged it", async () => {
         const report = await behaving<Asked>("waitingAtSwap", "(number) => ({ offers: number > 1, isBare: () => new Promise(() => {}) })");
         expect(report.outcome).toBe("host 2");
+      }, RUN_TIMEOUT_MILLISECONDS);
+
+      it("has another host answer when the one before ended by itself", async () => {
+        const report = await behaving<Asked>("endedByItself", "(number) => ({ offers: number > 1, ended: number > 1 ? undefined : new Promise((resolve) => setTimeout(resolve, 500)) })");
+        expect(report).toMatchObject({ outcome: "host 2", hosts: { starts: 2 } });
+      }, RUN_TIMEOUT_MILLISECONDS);
+
+      it("tells the reason when each host ends by itself, and starts one for a prompt", async () => {
+        const report = await behaving<Asked>("endedByItself", "() => ({ ended: Promise.resolve() })");
+        expect(report.outcome).toContain("the host ended by itself");
+        expect(report.hosts).toMatchObject({ starts: 2 });
+      }, RUN_TIMEOUT_MILLISECONDS);
+
+      it("gives a keeper its time though the start had to wait for the one before", async () => {
+        const endsAtFirst = 'if (!existsSync(sign + ".log")) {\n  appendFileSync(sign + ".log", "first\\n");\n  process.exit(1);\n}\n';
+        restores.pop()!();
+        restores.push(replacedKeeper(home, keeper(sign(), 2000).replace("const took", `${endsAtFirst}const took`)));
+        const report = await behaving<{ second: string }>("askedTwice", "(number) => ({ start: () => (number === 1 ? new Promise(() => {}) : undefined) })");
+        expect(report.second).toBe("host 2");
+        expect(report.stderr).not.toContain("goes on without the providers");
+      }, RUN_TIMEOUT_MILLISECONDS);
+
+      it.each([
+        ["starts its host once that of an older version of the entry was stopped", 2000, "host 1", 1],
+        ["starts none beside that of an older version of the entry which still answers", 3600000, "the entry from before the update still answers", 0],
+      ])("%s", async (_what, milliseconds, outcome, starts) => {
+        restores.push(replacedInProcessEntry(home, () => HOST_BY_NUMBER("() => ({})")));
+        const report = await loaded<Asked>(process.execPath, [], ["updated", String(milliseconds)]);
+        expect(report.outcome).toContain(outcome);
+        expect(report.milliseconds).toBeGreaterThan(1800);
+        expect(report.hosts?.starts ?? 0).toBe(starts);
       }, RUN_TIMEOUT_MILLISECONDS);
 
       it("starts no host beside one whose start takes longer than it may", async () => {
