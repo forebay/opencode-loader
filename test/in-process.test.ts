@@ -229,16 +229,44 @@ const HOST_THAT_TAKES_ITS_TIME = `export async function startHost() {
 `;
 
 /**
+ * A host that says what its `number` tells of it: one with `offers` lists the model, and `setUp`, `isBare` and `start`
+ * are run by the front door's setup, by its `isBare` and before the start answers.
+ */
+const HOST_BY_NUMBER = (behaviour: string): string => `const hosts = (globalThis.countedHosts ??= { starts: 0, stops: 0, mostAtOnce: 0 });
+const behaviour = ${behaviour};
+export async function startHost() {
+  const number = (hosts.starts += 1);
+  hosts.mostAtOnce = Math.max(hosts.mostAtOnce, hosts.starts - hosts.stops);
+  let stopped;
+  const isStopped = new Promise((resolve) => (stopped = resolve));
+  const { offers = true, start, setUp, isBare = async () => true } = behaviour(number, isStopped);
+  await start?.();
+  const frontDoor = async (context) => {
+    await setUp?.();
+    const models = offers ? [{ id: ${JSON.stringify(MODEL)} }] : [];
+    const adding = await context.provider.transform((editor) => editor.add({ info: { id: "forebay", name: "forebay", settings: { baseURL: "https://host.invalid/v1" } }, models }));
+    await context.session.hook("http.request", (event) => void (event.response = Response.json({ content: [{ text: "host " + number }] })), { providerID: "forebay" });
+    return async () => void (await adding.dispose());
+  };
+  const stop = async () => {
+    hosts.stops += 1;
+    stopped();
+  };
+  return { ended: new Promise(() => {}), stop, service: () => Object.assign(frontDoor, { settled: () => undefined, isBare }) };
+}
+`;
+
+/**
  * In the place of `spisor-host session`: says that it is ready, then that a provider came each time the file `sign`
  * is there, and ends as its input closes, or by itself once `sign`.end is there.
  */
-const keeper = (sign: string): string => `import { appendFileSync, existsSync, rmSync } from "node:fs";
+const keeper = (sign: string, readyAfter = 0): string => `import { appendFileSync, existsSync, rmSync } from "node:fs";
 const sign = ${JSON.stringify(sign)};
 const took = (path) => existsSync(path) && (rmSync(path), true);
 const end = (how) => (appendFileSync(sign + ".log", how + "\\n"), process.exit(0));
 appendFileSync(sign + ".log", "started " + process.argv.slice(2, 5).join(" ") + "\\n");
 process.stdin.on("end", () => end("closed")).resume();
-console.log("ready");
+setTimeout(() => console.log("ready"), ${readyAfter});
 setInterval(() => {
   if (took(sign)) console.log("changed");
   if (took(sign + ".end")) end("ended");
@@ -602,6 +630,65 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
       expect(report.waits[0]).toBeLessThan(1500);
       expect(report.hosts).toMatchObject({ starts: 2, stops: 2, mostAtOnce: 1, cut: 0 });
     }, RUN_TIMEOUT_MILLISECONDS);
+
+    it("holds new requests back less and less often while several agents leave no quiet moment, and cuts none", async () => {
+      shortenedBound(home, "QUIET_MILLISECONDS", 1000);
+      shortenedBound(home, "HOLD_MILLISECONDS", 500);
+      const report = await played<{ outcomes: string[]; after: string }>("agents");
+      expect(report.outcomes).toContain("host 1");
+      expect(report.after).toBe("host 2");
+      expect(report.stderr.split("holds new requests back").length - 1).toBeLessThanOrEqual(3);
+      expect(report.hosts).toMatchObject({ mostAtOnce: 1, cut: 0 });
+    }, RUN_TIMEOUT_MILLISECONDS);
+
+    it("leaves no timer that keeps the process alive once the folder went during a hold", async () => {
+      shortenedBound(home, "QUIET_MILLISECONDS", 500);
+      shortenedBound(home, "HOLD_MILLISECONDS", 20000);
+      const report = await played<{ timers: number }>("heldAtUnload");
+      expect(report.stderr).toContain("holds new requests back");
+      expect(report.timers).toBe(0);
+    }, RUN_TIMEOUT_MILLISECONDS);
+
+    describe("and a host that is refused, stuck or slow at that moment", () => {
+      /** Plays the scenario with a host that behaves as `behaviour` says of its number, and what the keeper did. */
+      async function behaving<Report>(scenario: string, behaviour: string): Promise<DriverReport<Report>> {
+        restores.push(replacedInProcessEntry(home, () => HOST_BY_NUMBER(behaviour)));
+        return played<Report>(scenario);
+      }
+
+      it("tells the reason to a request that waited for a model when the next host is refused", async () => {
+        shortenedBound(home, "SETTLE_MILLISECONDS", 20000);
+        const report = await behaving<Asked>("waitingAtSwap", '(number) => ({ offers: false, start: () => { if (number > 1) throw new Error("no host today"); } })');
+        expect(report.outcome).toContain("no host today");
+        expect(report.milliseconds).toBeLessThan(8000);
+      }, RUN_TIMEOUT_MILLISECONDS);
+
+      it("has the next host answer a request whose own was stopped while it was judged", async () => {
+        const report = await behaving<Asked>("waitingAtSwap", '(number, isStopped) => ({ offers: number > 1, isBare: () => isStopped.then(() => { throw new Error("the host stopped"); }) })');
+        expect(report.outcome).toBe("host 2");
+      }, RUN_TIMEOUT_MILLISECONDS);
+
+      it("starts the next host though the front door of the one before never set up", async () => {
+        shortenedBound(home, "STOP_BOUND_MILLISECONDS", 2000);
+        const report = await behaving<Asked>("stuckAtSwap", "(number) => ({ setUp: () => (number === 1 ? new Promise(() => {}) : undefined) })");
+        expect(report.outcome).toBe("host 2");
+      }, RUN_TIMEOUT_MILLISECONDS);
+
+      it("closes the keeper when the last folder went before the start was refused", async () => {
+        const report = await behaving<{ keeper: string }>("goneBeforeRefusal", '() => ({ start: () => new Promise((resolve, reject) => setTimeout(() => reject(new Error("no host today")), 1000)) })');
+        expect(report.keeper).toBe("closed");
+      }, RUN_TIMEOUT_MILLISECONDS);
+
+      it("keeps a keeper that needs longer than a start may take, so that a later prompt is served", async () => {
+        restores.pop()!();
+        restores.push(replacedKeeper(home, keeper(sign(), START_BOUND_MILLISECONDS + 1000)));
+        const report = await behaving<{ first: string; second: string }>("slowKeeper", "() => ({})");
+        expect(report.first).toContain("the host did not start within 8 seconds");
+        expect(report.second).toMatch(/^host /);
+        expect(readFileSync(`${sign()}.log`, "utf8").split("started").length - 1).toBe(1);
+        expect(report.hosts).toMatchObject({ starts: 1, mostAtOnce: 1 });
+      }, RUN_TIMEOUT_MILLISECONDS);
+    });
 
     it("starts another keeper for one that ended by itself, and closes it with the last folder", async () => {
       expect(await played("kept")).toMatchObject({ first: "host 1", after: "host 2" });
