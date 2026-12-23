@@ -521,6 +521,20 @@ const scenarios: Record<string, () => Promise<object>> = {
     await pause(4000);
     return { ...first, later: (await folder.asked(OURS)).outcome };
   },
+  /** A prompt whose host ended by itself once it was up. */
+  async endedByItself() {
+    const folder = await Folder.of(await loaded());
+    await until(() => countedHosts()?.starts === 1);
+    await pause(4000);
+    return { ...(await folder.asked(OURS)) };
+  },
+  /** A prompt while what an older version of the entry shares in this process has a host, for `given` milliseconds. */
+  async updated() {
+    const older: { held?: object; stopped: Promise<void> } = { held: {}, stopped: Promise.resolve() };
+    (globalThis as Record<symbol, unknown>)[Symbol.for("spisor in-process opencode-loader 0")] = older;
+    void pause(Number(given) / 2).then(() => Object.assign(older, { held: undefined, stopped: pause(Number(given) / 2) }));
+    return { ...(await (await Folder.of(await loaded())).asked(OURS)) };
+  },
   /** A folder that goes while a start is under way that is then refused. */
   async goneBeforeRefusal() {
     const folder = await Folder.of(await loaded());
