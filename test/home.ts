@@ -165,8 +165,10 @@ export function setLoaderSetting(home: Home, key: string, value: unknown): Promi
   });
 }
 
+type Bound = "START_BOUND_MILLISECONDS" | "STOP_BOUND_MILLISECONDS" | "SETTLE_MILLISECONDS" | "QUIET_MILLISECONDS" | "HOLD_MILLISECONDS";
+
 /** Shortens a bound the written entry waits out, so that a test need not. */
-export function shortenedBound(home: Home, name: "START_BOUND_MILLISECONDS" | "SETTLE_MILLISECONDS" | "QUIET_MILLISECONDS" | "HOLD_MILLISECONDS", milliseconds: number): void {
+export function shortenedBound(home: Home, name: Bound, milliseconds: number): void {
   const text = readFileSync(home.entry, "utf8");
   const shortened = text.replace(new RegExp(`(const ${name} = )\\d+`), `$1${milliseconds}`);
   if (shortened === text) throw new Error(`${home.entry} names no other ${name}`);

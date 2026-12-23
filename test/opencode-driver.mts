@@ -479,6 +479,75 @@ const scenarios: Record<string, () => Promise<object>> = {
     await folder.unload();
     return { long: await long, waits: short.filter((milliseconds) => milliseconds > 500), after };
   },
+  /** Three agents, each with one answer after the other, so long that a hold is over before those that run are. */
+  async agents() {
+    answersTake(1500);
+    const folder = await Folder.of(await loaded());
+    await folder.asked(OURS);
+    providerCame();
+    const outcomes = new Set<string>();
+    const endAt = Date.now() + 12000;
+    const agent = async (delay: number): Promise<void> => {
+      await pause(delay);
+      while (Date.now() < endAt) outcomes.add(await folder.requested(OURS));
+    };
+    await Promise.all([agent(0), agent(500), agent(1000)]);
+    await until(() => countedHosts().starts === 2);
+    const after = await folder.requested(OURS);
+    await folder.unload();
+    return { outcomes: [...outcomes].sort(), after };
+  },
+  /** A request that waits as the host is swapped, long after its folder was loaded. */
+  async waitingAtSwap() {
+    answersTake(0);
+    const folder = await Folder.of(await loaded());
+    const waited = folder.asked(OURS);
+    await until(() => countedHosts()?.starts === 1);
+    await pause(4000);
+    providerCame();
+    return { ...(await Promise.race([waited, pause(20000).then(() => ({ milliseconds: 20000, outcome: "no answer" }))])) };
+  },
+  /** A folder whose front door has not set up as the host is swapped. */
+  async stuckAtSwap() {
+    answersTake(0);
+    const folder = await Folder.of(await loaded());
+    await until(() => countedHosts()?.starts === 1);
+    await pause(500);
+    providerCame();
+    await pause(500);
+    return { ...(await folder.asked(OURS)) };
+  },
+  /** A folder that goes while a start is under way that is then refused. */
+  async goneBeforeRefusal() {
+    const folder = await Folder.of(await loaded());
+    await pause(200);
+    await folder.unload();
+    await pause(2500);
+    return { keeper: readFileSync(`${given!}.log`, "utf8").trim().split("\n").at(-1) };
+  },
+  /** A prompt that is refused as the keeper is slow, and one after it, which is still served by what that keeper started. */
+  async slowKeeper() {
+    answersTake(0);
+    const folder = await Folder.of(await loaded());
+    const first = (await folder.asked(OURS)).outcome;
+    await pause(2100);
+    return { first, second: (await folder.asked(OURS)).outcome };
+  },
+  /** A folder that goes during a hold, and what then still keeps the process alive. */
+  async heldAtUnload() {
+    answersTake(0);
+    const folder = await Folder.of(await loaded());
+    await folder.asked(OURS);
+    answersTake(2500);
+    const running = folder.requested(OURS);
+    await pause(100);
+    providerCame();
+    await pause(1500);
+    await folder.unload();
+    await running;
+    await pause(1500);
+    return { timers: process.getActiveResourcesInfo().filter((resource) => resource === "Timeout").length };
+  },
   /** A folder whose keeper ends by itself, then unloads. */
   async kept() {
     answersTake(0);
