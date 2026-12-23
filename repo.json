@@ -7,7 +7,7 @@
       "account": "forebay"
     }
   ],
-  "description": "Declares OpenCode to spisor-host: the application, its `oc` command and the entry that runs the host in OpenCode's process.",
+  "description": "Starts OpenCode through spisor, so it can use models of other AI providers.",
   "topics": [
     "ai",
     "ai-proxy",
