@@ -166,11 +166,22 @@ export function setLoaderSetting(home: Home, key: string, value: unknown): Promi
 }
 
 /** Shortens a bound the written entry waits out, so that a test need not. */
-export function shortenedBound(home: Home, name: "START_BOUND_MILLISECONDS" | "SETTLE_MILLISECONDS", milliseconds: number): void {
+export function shortenedBound(home: Home, name: "START_BOUND_MILLISECONDS" | "SETTLE_MILLISECONDS" | "QUIET_MILLISECONDS" | "HOLD_MILLISECONDS", milliseconds: number): void {
   const text = readFileSync(home.entry, "utf8");
   const shortened = text.replace(new RegExp(`(const ${name} = )\\d+`), `$1${milliseconds}`);
   if (shortened === text) throw new Error(`${home.entry} names no other ${name}`);
   writeFileSync(home.entry, shortened);
+}
+
+/** Has the written entry run `script` with this Node in the place of spisor-host's session, until the answer is called. */
+export function replacedKeeper(home: Home, script: string): () => void {
+  const path = join(home.base, "keeper.mjs");
+  const text = readFileSync(home.entry, "utf8");
+  writeFileSync(path, script);
+  const written = text.replace(/^const BOOT = .*$/m, `const BOOT = ${JSON.stringify(process.execPath)};`).replace(/^const BOOTED_HOST = .*$/m, `const BOOTED_HOST = ${JSON.stringify(path)};`);
+  if (written === text) throw new Error(`${home.entry} names no program that keeps the session`);
+  writeFileSync(home.entry, written);
+  return () => writeFileSync(home.entry, text);
 }
 
 /** Stores a model map in the settings of opencode-proxy, which had none stored, until the answer is called. */

@@ -2,10 +2,10 @@ import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { REPOSITORY } from "../scripts/library-build.ts";
 import { changedFiles, filesUnder, leakedFiles, realOpencodeFiles } from "../siblings/opencode-proxy/test/fixtures/real-home.js";
-import { homeWithEntry, installedLanguageHost, realPlaces, replacedInProcessEntry, setLoaderSetting, shortenedBound, storeModelMap, type Home } from "./home.js";
+import { homeWithEntry, installedLanguageHost, realPlaces, replacedInProcessEntry, replacedKeeper, setLoaderSetting, shortenedBound, storeModelMap, type Home } from "./home.js";
 import { bundledProvider, MODEL, PROVIDER, providerManifest, SERVED } from "./provider.js";
 import { userPathEntriesUnder } from "./user-path.js";
 
@@ -37,7 +37,7 @@ interface FolderReport {
 }
 
 /** What the driver printed, and its stderr. */
-type DriverReport<Report> = Report & { id: string; hosts?: { starts: number; stops: number; mostAtOnce: number }; stderr: string };
+type DriverReport<Report> = Report & { id: string; hosts?: { starts: number; stops: number; mostAtOnce: number; cut?: number }; stderr: string };
 
 const REAL_HOME = realpathSync(homedir());
 let realBefore: Map<string, string>;
@@ -196,6 +196,56 @@ const HOST_THAT_WAITS = `export async function startHost() {
   return { ended: new Promise(() => {}), stop: async () => undefined, service: () => frontDoor };
 }
 `;
+
+/** A host whose answers take as long as the driver says, and which counts those a stop cut. */
+const HOST_THAT_TAKES_ITS_TIME = `export async function startHost() {
+  const hosts = (globalThis.countedHosts ??= { starts: 0, stops: 0, mostAtOnce: 0, cut: 0 });
+  hosts.starts += 1;
+  hosts.mostAtOnce = Math.max(hosts.mostAtOnce, hosts.starts - hosts.stops);
+  const said = JSON.stringify({ content: [{ text: "host " + hosts.starts }] });
+  const running = new Set();
+  const answered = (event) => {
+    const done = new Promise((resolve) => setTimeout(resolve, globalThis.answerMilliseconds));
+    running.add(done);
+    void done.then(() => running.delete(done));
+    event.response = new Response(new ReadableStream({ start: (reply) => void done.then(() => (reply.enqueue(new TextEncoder().encode(said)), reply.close())) }));
+  };
+  const frontDoor = async (context) => {
+    const adding = await context.provider.transform((editor) => editor.add({ info: { id: "forebay", name: "forebay", settings: { baseURL: "https://host.invalid/v1" } }, models: [{ id: ${JSON.stringify(MODEL)} }] }));
+    const hook = await context.session.hook("http.request", answered, { providerID: "forebay" });
+    return async () => {
+      await adding.dispose();
+      await hook.dispose();
+      return {};
+    };
+  };
+  const settled = () => (running.size === 0 ? undefined : Promise.all(running).then(() => undefined));
+  const stop = async () => {
+    hosts.stops += 1;
+    hosts.cut += running.size;
+  };
+  return { ended: new Promise(() => {}), stop, service: () => Object.assign(frontDoor, { settled }) };
+}
+`;
+
+/**
+ * In the place of `spisor-host session`: says that it is ready, then that a provider came each time the file `sign`
+ * is there, and ends as its input closes, or by itself once `sign`.end is there.
+ */
+const keeper = (sign: string): string => `import { appendFileSync, existsSync, rmSync } from "node:fs";
+const sign = ${JSON.stringify(sign)};
+const took = (path) => existsSync(path) && (rmSync(path), true);
+const end = (how) => (appendFileSync(sign + ".log", how + "\\n"), process.exit(0));
+appendFileSync(sign + ".log", "started " + process.argv.slice(2, 5).join(" ") + "\\n");
+process.stdin.on("end", () => end("closed")).resume();
+console.log("ready");
+setInterval(() => {
+  if (took(sign)) console.log("changed");
+  if (took(sign + ".end")) end("ended");
+}, 20);
+`;
+
+const REFUSING_KEEPER = 'console.error("numbers-provider needs a newer host\\nfix: update it");\nprocess.exit(1);\n';
 
 /** The provider id opencode-proxy has unless its settings say otherwise. */
 const PROVIDER_ID = "forebay";
@@ -510,6 +560,64 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
       expect(report.hosts).toMatchObject({ starts: 3, stops: 3, mostAtOnce: 1 });
     } finally {
       restore();
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  describe("whose keeper says that a provider came", () => {
+    const sign = (): string => join(home.base, "provider-came");
+    let restores: (() => void)[] = [];
+
+    beforeEach(() => {
+      rmSync(`${sign()}.log`, { force: true });
+      restores = [replacedInProcessEntry(home, () => HOST_THAT_TAKES_ITS_TIME), replacedKeeper(home, keeper(sign()))];
+      shortenedBound(home, "QUIET_MILLISECONDS", 2000);
+      shortenedBound(home, "HOLD_MILLISECONDS", 1000);
+    });
+
+    afterEach(() => restores.reverse().forEach((restore) => restore()));
+
+    function played<Report>(scenario: string): Promise<DriverReport<Report>> {
+      return loaded<Report>(process.execPath, [], [scenario, sign()]);
+    }
+
+    it("swaps the host at once when no answer runs, and else as soon as the last one is over, for every folder", async () => {
+      const report = await played<Record<string, unknown>>("swapped");
+      expect(report).toMatchObject({ first: "host 1", atOnce: ["host 2", "host 2"], meanwhile: { answer: "host 2" }, startsWhileRunning: 2, ran: "host 2", after: "host 3" });
+      expect((report.meanwhile as { milliseconds: number }).milliseconds).toBeLessThan(500);
+      expect(report.hosts).toMatchObject({ starts: 3, stops: 3, mostAtOnce: 1, cut: 0 });
+    }, RUN_TIMEOUT_MILLISECONDS);
+
+    it("holds new requests back for a moment when answers overlap without a pause, and cuts none", async () => {
+      const report = await played<{ outcomes: string[]; longest: number; after: string }>("overlapping");
+      expect(report).toMatchObject({ outcomes: ["host 1", "host 2"], after: "host 2" });
+      expect(report.longest).toBeLessThan(2000);
+      expect(report.hosts).toMatchObject({ mostAtOnce: 1, cut: 0 });
+      expect(report.stderr).toContain("holds new requests back");
+    }, RUN_TIMEOUT_MILLISECONDS);
+
+    it("has others wait once and no longer than the hold for an answer that takes longer, then swaps after it", async () => {
+      const report = await played<{ long: { answer: string }; waits: number[]; after: string }>("long");
+      expect(report).toMatchObject({ long: { answer: "host 1" }, after: "host 2" });
+      expect(report.waits).toHaveLength(1);
+      expect(report.waits[0]).toBeLessThan(1500);
+      expect(report.hosts).toMatchObject({ starts: 2, stops: 2, mostAtOnce: 1, cut: 0 });
+    }, RUN_TIMEOUT_MILLISECONDS);
+
+    it("starts another keeper for one that ended by itself, and closes it with the last folder", async () => {
+      expect(await played("kept")).toMatchObject({ first: "host 1", after: "host 2" });
+      const started = "started session opencode-loader --for";
+      expect(readFileSync(`${sign()}.log`, "utf8").trim().split("\n")).toEqual([started, "ended", started, "closed"]);
+    }, RUN_TIMEOUT_MILLISECONDS);
+  });
+
+  it("tells why the providers beside OpenCode were not started when the host refuses", async () => {
+    const restores = [replacedInProcessEntry(home, () => NO_HOST), replacedKeeper(home, REFUSING_KEEPER)];
+    try {
+      const report = await loaded(process.execPath, []);
+      expectRefused(report, "no host today");
+      expect(report.ours.outcome).toContain("numbers-provider needs a newer host\nfix: update it");
+    } finally {
+      restores.forEach((restore) => restore());
     }
   }, RUN_TIMEOUT_MILLISECONDS);
 
