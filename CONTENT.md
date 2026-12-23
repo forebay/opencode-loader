@@ -1,0 +1,44 @@
+It adds one command, `oc`, which starts OpenCode. It also puts one file into OpenCode's plugin folder. That file runs
+[opencode-proxy](https://github.com/forebay/opencode-proxy) inside OpenCode itself, and the proxy sends each request to
+the provider that serves the model.
+
+## Part of
+
+- **spisor** installs and runs plugins for AI tools. Its program `spisor-host`, in
+  [spisor/library](https://github.com/spisor/library), reads this loader, writes that file and makes `oc`.
+- **forebay** is the AI proxy built on it: a loader for each tool, a proxy for each tool, and the providers as plugins.
+  [claude-code-loader](https://github.com/forebay/claude-code-loader) does for Claude Code what this one does for
+  OpenCode.
+
+## State
+
+Not released, and nobody has it installed yet. The npm package `opencode-loader` 1.13.0 is an older, different program
+and not this one.
+
+## What is in here
+
+- `standard.json` is the whole loader. It says where OpenCode keeps its files, holds the file for its plugin folder, and
+  says that it needs `opencode-proxy`.
+- `scripts/` builds what the tests run and packs `standard.json` into the bundle that gets installed.
+- `src/` and `test/` hold the tests. They install the loader into a temporary home and run it in the real OpenCode.
+
+## Build and test
+
+You need Node.js 24 or newer, CMake, a C compiler and [naula](https://github.com/naula/naula), which checks out the
+other repositories at the commits `repo.json` names.
+
+```
+naula siblings
+npm ci --prefix siblings/typescript
+npm run build --prefix siblings/typescript
+npm ci
+npm test
+```
+
+On Windows the test that installs `oc` runs only on GitHub's machines, since it changes the `PATH` of the user.
+
+## Docs
+
+How `spisor-host` installs a loader and starts its tool is described in [spisor/library's
+CONTENT.md](https://github.com/spisor/library/blob/main/CONTENT.md), and what the proxy does with a request in
+[opencode-proxy's](https://github.com/forebay/opencode-proxy/blob/main/CONTENT.md).

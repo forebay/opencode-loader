@@ -1,0 +1,7 @@
+kind: generic
+description: "Starts OpenCode through spisor, so it can use models of other AI providers."
+sections:
+  - title
+  - description
+  - content
+  - license-badge

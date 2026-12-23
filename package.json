@@ -1,7 +1,7 @@
 {
   "name": "opencode-loader",
   "version": "1.13.0",
-  "description": "Loader standard for OpenCode on spisor-host: the application, its oc command and the entry that runs the host inside OpenCode's process.",
+  "description": "Starts OpenCode through spisor, so it can use models of other AI providers.",
   "type": "module",
   "license": "MIT",
   "author": "intisy",
