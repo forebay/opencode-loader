@@ -852,6 +852,16 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
     }
   }, RUN_TIMEOUT_MILLISECONDS);
 
+  it("names the interface to who asks for a model while no provider is there", async () => {
+    await setLoaderSetting(home, `plugins.${PROVIDER}.enabled`, false);
+    try {
+      const report = await loaded<Asked>(process.execPath, [], ["gone", "claude-sonnet-gone"]);
+      expect(report.outcome).toContain("fix: install a provider or sign in to one in the interface, which opencode-loader opens, then open OpenCode again");
+    } finally {
+      await setLoaderSetting(home, `plugins.${PROVIDER}.enabled`, true);
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
   it("still takes a model last used under an earlier provider id for its own, and serves or refuses it", async () => {
     await loaded(process.execPath, []);
     const kept = keptNow();

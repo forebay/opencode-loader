@@ -620,6 +620,30 @@ describe.runIf(ROOT !== undefined).each(OPENCODE_VERSIONS.slice(-1))("opencode-l
       expect(provider()).not.toBe(killed);
     }, TEST_TIMEOUT_MILLISECONDS);
 
+    it("sends it no prompt from the moment it is switched off, and serves again at once when it is switched on", async () => {
+      const accounts = (): string => readFileSync(join(providerFolder, "accounts.json"), "utf8");
+      const file = join(world.environment.SPISOR_HOME!, "settings.json");
+      const switched = (enabled: boolean): void => {
+        const settings = JSON.parse(readFileSync(file, "utf8")) as { plugins: Record<string, { enabled: boolean }> };
+        settings.plugins[C_PROVIDER]!.enabled = enabled;
+        writeFileSync(file, JSON.stringify(settings));
+      };
+      expect(await isServed()).toBe(true);
+      const accountsBefore = accounts();
+
+      switched(false);
+      const refused = [await asked(), await asked()];
+
+      for (const { stdout, stderr, code } of refused) {
+        expect(stderr, stdout).toContain(`the provider ${C_PROVIDER} is switched off, so nothing serves stub-model: switch it on again or choose another model in the interface, which ${LOADER} opens`);
+        expect(code).toBe(1);
+      }
+      expect(accounts()).toBe(accountsBefore);
+      switched(true);
+      const again = await asked();
+      expect(again.stdout, again.stderr).toContain(C_SERVED);
+    }, TEST_TIMEOUT_MILLISECONDS);
+
     it("answers a running request whole when what looks after it is killed, and only then has another host take over", async () => {
       const accounts = (): string => readFileSync(join(providerFolder, "accounts.json"), "utf8");
       const accountsBefore = accounts();
