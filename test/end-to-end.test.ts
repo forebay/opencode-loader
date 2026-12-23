@@ -554,7 +554,7 @@ describe.runIf(ROOT !== undefined).each(OPENCODE_VERSIONS.slice(-1))("opencode-l
     const report = JSON.parse(checkedSpisorHost(world, ["install", "--catalog", catalog])) as InstallReport;
 
     expect(report.enabled).toEqual(["opencode-proxy"]);
-    expect(report.loaders.find((loader) => loader.id === LOADER)?.commands).toHaveLength(1);
+    expect(report.loaders.find((loader) => loader.id === LOADER)?.commands).toEqual(["oc", "ocl", "opencode-loader"]);
     expect(readdirSync(join(configDirectory, "plugins"))).toEqual([`spisor-${LOADER}.js`]);
     expect(userPathEntriesUnder(world.base)).toEqual(IS_WINDOWS ? [join(world.environment.SPISOR_STATE!, "bin")] : []);
   }, TEST_TIMEOUT_MILLISECONDS);

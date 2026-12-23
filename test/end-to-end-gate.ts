@@ -17,7 +17,7 @@ export function liesUnderOnWindows(path: string, root: string): boolean {
  * The folder the end-to-end test makes its temp base in, or undefined where it does not run: the system's temporary
  * folder off Windows, and on Windows only on a GitHub Actions runner, in the runner's own RUNNER_TEMP.
  *
- * @implNote The install requests the `oc` command, which on Windows writes the real user PATH (RULES section 8), so
+ * @implNote The install requests the `oc` command and its other names, which on Windows writes the real user PATH (RULES section 8), so
  * there it runs only where that PATH belongs to a disposable runner. The runner's system temporary folder lies on
  * another drive than RUNNER_TEMP, so the base is made in RUNNER_TEMP itself.
  */

@@ -31,9 +31,14 @@
   },
   "pathCommands": {
     "requested": [
-      "oc"
+      "oc",
+      "ocl",
+      "opencode-loader"
     ],
-    "minimum": 1
+    "minimum": 1,
+    "words": [
+      "loader"
+    ]
   },
   "background": [],
   "plugins": [
