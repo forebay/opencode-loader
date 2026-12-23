@@ -637,7 +637,9 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
       const report = await played<{ outcomes: string[]; after: string }>("agents");
       expect(report.outcomes).toContain("host 1");
       expect(report.after).toBe("host 2");
-      expect(report.stderr.split("holds new requests back").length - 1).toBeLessThanOrEqual(3);
+      const holds = report.stderr.split("holds new requests back").length - 1;
+      expect(holds).toBeGreaterThan(0);
+      expect(holds).toBeLessThanOrEqual(3);
       expect(report.hosts).toMatchObject({ mostAtOnce: 1, cut: 0 });
     }, RUN_TIMEOUT_MILLISECONDS);
 
