@@ -381,8 +381,8 @@ export async function startHost(options) {
   }, TEST_TIMEOUT_MILLISECONDS);
 
   itOnce.each([
-    ["a provider that is not installed", { model: "another-model" }, { sonnet: [{ provider: "alpha", model: "m" }] }, "the provider alpha is not running"],
-    ["one that refuses to name its models", { mode: "models-refused" }, { sonnet: [{ provider: PROVIDER, model: MODEL }] }, "has not answered which models it serves"],
+    ["a provider that is not installed", { model: "another-model" }, { [MODEL]: [{ provider: "alpha", model: "m" }] }, "the provider alpha is not running"],
+    ["one that refuses to name its models", { mode: "models-refused" }, { [MODEL]: [{ provider: PROVIDER, model: MODEL }] }, "has not answered which models it serves"],
   ])("tells the reason that names the provider when a model is mapped to %s", async (_what, settings, modelMap, reason) => {
     const laid = await laidOut(settings);
     storeModelMap(laid.home, modelMap);
