@@ -2,10 +2,10 @@ import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { REPOSITORY } from "../scripts/library-build.ts";
 import { changedFiles, filesUnder, leakedFiles, realOpencodeFiles } from "../siblings/opencode-proxy/test/fixtures/real-home.js";
-import { homeWithEntry, installedLanguageHost, realPlaces, replacedInProcessEntry, setLoaderSetting, shortenedBound, type Home } from "./home.js";
+import { homeWithEntry, installedLanguageHost, realPlaces, replacedInProcessEntry, replacedKeeper, setLoaderSetting, shortenedBound, storeModelMap, type Home } from "./home.js";
 import { bundledProvider, MODEL, PROVIDER, providerManifest, SERVED } from "./provider.js";
 import { userPathEntriesUnder } from "./user-path.js";
 
@@ -37,7 +37,7 @@ interface FolderReport {
 }
 
 /** What the driver printed, and its stderr. */
-type DriverReport<Report> = Report & { id: string; hosts?: { starts: number; stops: number; mostAtOnce: number }; stderr: string };
+type DriverReport<Report> = Report & { id: string; hosts?: { starts: number; stops: number; mostAtOnce: number; cut?: number }; stderr: string };
 
 const REAL_HOME = realpathSync(homedir());
 let realBefore: Map<string, string>;
@@ -197,6 +197,84 @@ const HOST_THAT_WAITS = `export async function startHost() {
 }
 `;
 
+/** A host whose answers take as long as the driver says, and which counts those a stop cut. */
+const HOST_THAT_TAKES_ITS_TIME = `export async function startHost() {
+  const hosts = (globalThis.countedHosts ??= { starts: 0, stops: 0, mostAtOnce: 0, cut: 0 });
+  hosts.starts += 1;
+  hosts.mostAtOnce = Math.max(hosts.mostAtOnce, hosts.starts - hosts.stops);
+  const said = JSON.stringify({ content: [{ text: "host " + hosts.starts }] });
+  const running = new Set();
+  const answered = (event) => {
+    const done = new Promise((resolve) => setTimeout(resolve, globalThis.answerMilliseconds));
+    running.add(done);
+    void done.then(() => running.delete(done));
+    event.response = new Response(new ReadableStream({ start: (reply) => void done.then(() => (reply.enqueue(new TextEncoder().encode(said)), reply.close())) }));
+  };
+  const frontDoor = async (context) => {
+    const adding = await context.provider.transform((editor) => editor.add({ info: { id: "forebay", name: "forebay", settings: { baseURL: "https://host.invalid/v1" } }, models: [{ id: ${JSON.stringify(MODEL)} }] }));
+    const hook = await context.session.hook("http.request", answered, { providerID: "forebay" });
+    return async () => {
+      await adding.dispose();
+      await hook.dispose();
+      return {};
+    };
+  };
+  const settled = () => (running.size === 0 ? undefined : Promise.all(running).then(() => undefined));
+  const stop = async () => {
+    hosts.stops += 1;
+    hosts.cut += running.size;
+  };
+  return { ended: new Promise(() => {}), stop, service: () => Object.assign(frontDoor, { settled }) };
+}
+`;
+
+/**
+ * A host that says what its `number` tells of it: one with `offers` lists the model, and `setUp`, `isBare` and `start`
+ * are run by the front door's setup, by its `isBare` and before the start answers. It ends by itself with `ended`.
+ */
+const HOST_BY_NUMBER = (behaviour: string): string => `const hosts = (globalThis.countedHosts ??= { starts: 0, stops: 0, mostAtOnce: 0 });
+const behaviour = ${behaviour};
+export async function startHost() {
+  const number = (hosts.starts += 1);
+  hosts.mostAtOnce = Math.max(hosts.mostAtOnce, hosts.starts - hosts.stops);
+  let stopped;
+  const isStopped = new Promise((resolve) => (stopped = resolve));
+  const { offers = true, start, setUp, ended = new Promise(() => {}), isBare = async () => true } = behaviour(number, isStopped);
+  await start?.();
+  const frontDoor = async (context) => {
+    await setUp?.();
+    const models = offers ? [{ id: ${JSON.stringify(MODEL)} }] : [];
+    const adding = await context.provider.transform((editor) => editor.add({ info: { id: "forebay", name: "forebay", settings: { baseURL: "https://host.invalid/v1" } }, models }));
+    await context.session.hook("http.request", (event) => void (event.response = Response.json({ content: [{ text: "host " + number }] })), { providerID: "forebay" });
+    return async () => void (await adding.dispose());
+  };
+  const stop = async () => {
+    hosts.stops += 1;
+    stopped();
+  };
+  return { ended, stop, service: () => Object.assign(frontDoor, { settled: () => undefined, isBare }) };
+}
+`;
+
+/**
+ * In the place of `spisor-host session`: says that it is ready, then that a provider came each time the file `sign`
+ * is there, and ends as its input closes, or by itself once `sign`.end is there.
+ */
+const keeper = (sign: string, readyAfter = 0): string => `import { appendFileSync, existsSync, rmSync } from "node:fs";
+const sign = ${JSON.stringify(sign)};
+const took = (path) => existsSync(path) && (rmSync(path), true);
+const end = (how) => (appendFileSync(sign + ".log", how + "\\n"), process.exit(0));
+appendFileSync(sign + ".log", "started " + process.argv.slice(2, 5).join(" ") + "\\n");
+process.stdin.on("end", () => end("closed")).resume();
+setTimeout(() => console.log("ready"), ${readyAfter});
+setInterval(() => {
+  if (took(sign)) console.log("changed");
+  if (took(sign + ".end")) end("ended");
+}, 20);
+`;
+
+const REFUSING_KEEPER = 'console.error("numbers-provider needs a newer host\\nfix: update it");\nprocess.exit(1);\n';
+
 /** The provider id opencode-proxy has unless its settings say otherwise. */
 const PROVIDER_ID = "forebay";
 
@@ -351,6 +429,16 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
     expect(report).toMatchObject({ configured: "forebay", lastUsed: "forebay", ownBeforeLastUsed: "own" });
   }, RUN_TIMEOUT_MILLISECONDS);
 
+  it("follows the model the user configures while OpenCode runs, and has no model list built anew for a prompt", async () => {
+    const restore = replacedInProcessEntry(home, () => NO_HOST);
+    try {
+      const report = await loaded<object>(process.execPath, [], ["configuredWhileRunning"]);
+      expect(report).toMatchObject({ wentTo: ["own", PROVIDER_ID, "own", "free"], builds: [expect.toBeOneOf([0, 1]) as number, 0, 0, 0] });
+    } finally {
+      restore();
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
   it("has a prompt sent while the host starts go to the model that was chosen, and to none that nobody chose without a word", async () => {
     await expectCases([
       ["a free model that the app names", { by: "app 2.6.6", takes: "free" }, "free, sent"],
@@ -503,6 +591,179 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
     }
   }, RUN_TIMEOUT_MILLISECONDS);
 
+  describe("whose keeper says that a provider came", () => {
+    const sign = (): string => join(home.base, "provider-came");
+    let restores: (() => void)[] = [];
+
+    beforeEach(() => {
+      rmSync(`${sign()}.log`, { force: true });
+      restores = [replacedInProcessEntry(home, () => HOST_THAT_TAKES_ITS_TIME), replacedKeeper(home, keeper(sign()))];
+      shortenedBound(home, "QUIET_MILLISECONDS", 2000);
+      shortenedBound(home, "HOLD_MILLISECONDS", 1000);
+    });
+
+    afterEach(() => restores.reverse().forEach((restore) => restore()));
+
+    function played<Report>(scenario: string): Promise<DriverReport<Report>> {
+      return loaded<Report>(process.execPath, [], [scenario, sign()]);
+    }
+
+    it("swaps the host at once when no answer runs, and else as soon as the last one is over, for every folder", async () => {
+      const report = await played<Record<string, unknown>>("swapped");
+      expect(report).toMatchObject({ first: "host 1", atOnce: ["host 2", "host 2"], meanwhile: { answer: "host 2" }, startsWhileRunning: 2, ran: "host 2", after: "host 3" });
+      expect((report.meanwhile as { milliseconds: number }).milliseconds).toBeLessThan(500);
+      expect(report.hosts).toMatchObject({ starts: 3, stops: 3, mostAtOnce: 1, cut: 0 });
+    }, RUN_TIMEOUT_MILLISECONDS);
+
+    it("holds new requests back for a moment when answers overlap without a pause, and cuts none", async () => {
+      const report = await played<{ outcomes: string[]; longest: number; after: string }>("overlapping");
+      expect(report).toMatchObject({ outcomes: ["host 1", "host 2"], after: "host 2" });
+      expect(report.longest).toBeLessThan(2000);
+      expect(report.hosts).toMatchObject({ mostAtOnce: 1, cut: 0 });
+      expect(report.stderr).toContain("holds new requests back");
+    }, RUN_TIMEOUT_MILLISECONDS);
+
+    it("has others wait once and no longer than the hold for an answer that takes longer, then swaps after it", async () => {
+      const report = await played<{ long: { answer: string }; waits: number[]; after: string }>("long");
+      expect(report).toMatchObject({ long: { answer: "host 1" }, after: "host 2" });
+      expect(report.waits).toHaveLength(1);
+      expect(report.waits[0]).toBeLessThan(1500);
+      expect(report.hosts).toMatchObject({ starts: 2, stops: 2, mostAtOnce: 1, cut: 0 });
+    }, RUN_TIMEOUT_MILLISECONDS);
+
+    it("holds new requests back less and less often while several agents leave no quiet moment, and cuts none", async () => {
+      shortenedBound(home, "QUIET_MILLISECONDS", 1000);
+      shortenedBound(home, "HOLD_MILLISECONDS", 500);
+      const report = await played<{ outcomes: string[]; after: string }>("agents");
+      expect(report.outcomes).toContain("host 1");
+      expect(report.after).toBe("host 2");
+      const holds = report.stderr.split("holds new requests back").length - 1;
+      expect(holds).toBeGreaterThan(0);
+      expect(holds).toBeLessThanOrEqual(3);
+      expect(report.hosts).toMatchObject({ mostAtOnce: 1, cut: 0 });
+    }, RUN_TIMEOUT_MILLISECONDS);
+
+    it("leaves no timer that keeps the process alive once the folder went during a hold", async () => {
+      shortenedBound(home, "QUIET_MILLISECONDS", 500);
+      shortenedBound(home, "HOLD_MILLISECONDS", 20000);
+      const report = await played<{ timers: number }>("heldAtUnload");
+      expect(report.stderr).toContain("holds new requests back");
+      expect(report.timers).toBe(0);
+    }, RUN_TIMEOUT_MILLISECONDS);
+
+    describe("and a host that is refused, stuck or slow at that moment", () => {
+      /** Plays the scenario with a host that behaves as `behaviour` says of its number, and what the keeper did. */
+      async function behaving<Report>(scenario: string, behaviour: string): Promise<DriverReport<Report>> {
+        restores.push(replacedInProcessEntry(home, () => HOST_BY_NUMBER(behaviour)));
+        return played<Report>(scenario);
+      }
+
+      it("tells the reason to a request that waited for a model when the next host is refused", async () => {
+        shortenedBound(home, "SETTLE_MILLISECONDS", 20000);
+        const report = await behaving<Asked>("waitingAtSwap", '(number) => ({ offers: false, start: () => { if (number > 1) throw new Error("no host today"); } })');
+        expect(report.outcome).toContain("no host today");
+        expect(report.milliseconds).toBeLessThan(8000);
+      }, RUN_TIMEOUT_MILLISECONDS);
+
+      it("has the next host answer a request whose own was stopped while it was judged", async () => {
+        const report = await behaving<Asked>("waitingAtSwap", '(number, isStopped) => ({ offers: number > 1, isBare: () => isStopped.then(() => { throw new Error("the host stopped"); }) })');
+        expect(report.outcome).toBe("host 2");
+      }, RUN_TIMEOUT_MILLISECONDS);
+
+      it("starts the next host though the front door of the one before never set up", async () => {
+        shortenedBound(home, "STOP_BOUND_MILLISECONDS", 2000);
+        const report = await behaving<Asked>("stuckAtSwap", "(number) => ({ setUp: () => (number === 1 ? new Promise(() => {}) : undefined) })");
+        expect(report.outcome).toBe("host 2");
+      }, RUN_TIMEOUT_MILLISECONDS);
+
+      it("lets a front door that sets up after its host was stopped take nothing from the next", async () => {
+        shortenedBound(home, "STOP_BOUND_MILLISECONDS", 1000);
+        const report = await behaving<Asked & { later: string }>("stuckAtSwap", "(number) => ({ setUp: () => (number === 1 ? new Promise((resolve) => setTimeout(resolve, 4000)) : undefined) })");
+        expect(report).toMatchObject({ outcome: "host 2", later: "host 2" });
+      }, RUN_TIMEOUT_MILLISECONDS);
+
+      it("has the next host answer a request whose own was stopped and never judged it", async () => {
+        const report = await behaving<Asked>("waitingAtSwap", "(number) => ({ offers: number > 1, isBare: () => new Promise(() => {}) })");
+        expect(report.outcome).toBe("host 2");
+      }, RUN_TIMEOUT_MILLISECONDS);
+
+      it("has another host answer when the one before ended by itself", async () => {
+        const report = await behaving<Asked>("endedByItself", "(number) => ({ offers: number > 1, ended: number > 1 ? undefined : new Promise((resolve) => setTimeout(resolve, 500)) })");
+        expect(report).toMatchObject({ outcome: "host 2", hosts: { starts: 2 } });
+      }, RUN_TIMEOUT_MILLISECONDS);
+
+      it("tells the reason when each host ends by itself, and starts one for a prompt", async () => {
+        const report = await behaving<Asked>("endedByItself", "() => ({ ended: Promise.resolve() })");
+        expect(report.outcome).toContain("the host ended by itself");
+        expect(report.hosts).toMatchObject({ starts: 2 });
+      }, RUN_TIMEOUT_MILLISECONDS);
+
+      it("gives a keeper its time though the start had to wait for the one before", async () => {
+        const endsAtFirst = 'if (!existsSync(sign + ".log")) {\n  appendFileSync(sign + ".log", "first\\n");\n  process.exit(1);\n}\n';
+        restores.pop()!();
+        restores.push(replacedKeeper(home, keeper(sign(), 2000).replace("const took", `${endsAtFirst}const took`)));
+        const report = await behaving<{ second: string }>("askedTwice", "(number) => ({ start: () => (number === 1 ? new Promise(() => {}) : undefined) })");
+        expect(report.second).toBe("host 2");
+        expect(report.stderr).not.toContain("goes on without the providers");
+      }, RUN_TIMEOUT_MILLISECONDS);
+
+      it.each([
+        ["starts its host once that of an older version of the entry was stopped", 2000, "host 1", 1],
+        ["starts none beside that of an older version of the entry which still answers", 3600000, "the entry from before the update has not let go of its host", 0],
+      ])("%s", async (_what, milliseconds, outcome, starts) => {
+        restores.push(replacedInProcessEntry(home, () => HOST_BY_NUMBER("() => ({})")));
+        const report = await loaded<Asked>(process.execPath, [], ["updated", String(milliseconds)]);
+        expect(report.outcome).toContain(outcome);
+        expect(report.milliseconds).toBeGreaterThan(1800);
+        expect(report.hosts?.starts ?? 0).toBe(starts);
+      }, RUN_TIMEOUT_MILLISECONDS);
+
+      it("starts no host beside one whose start takes longer than it may", async () => {
+        const report = await behaving<{ first: string; second: string }>("askedTwice", "(number) => ({ start: () => (number === 1 ? new Promise((resolve) => setTimeout(resolve, 13000)) : undefined) })");
+        expect(report).toMatchObject({ first: expect.stringContaining("the host did not start within 8 seconds") as string, second: "host 2" });
+        expect(report.hosts).toMatchObject({ mostAtOnce: 1 });
+      }, RUN_TIMEOUT_MILLISECONDS);
+
+      it("closes the keeper when the last folder went before the start was refused", async () => {
+        const report = await behaving<{ keeper: string }>("goneBeforeRefusal", '() => ({ start: () => new Promise((resolve, reject) => setTimeout(() => reject(new Error("no host today")), 1000)) })');
+        expect(report.keeper).toBe("closed");
+      }, RUN_TIMEOUT_MILLISECONDS);
+
+      it.each([
+        ["never ready", 3600000, "host 1", 1],
+        ["ready later", START_BOUND_MILLISECONDS - 1000, "host 2", 2],
+      ])("starts the host without a keeper that is %s, and another once it is", async (_what, readyAfter, second, starts) => {
+        restores.pop()!();
+        restores.push(replacedKeeper(home, keeper(sign(), readyAfter)));
+        const report = await behaving("askedTwice", "() => ({})");
+        expect(report).toMatchObject({ first: "host 1", second, hosts: { starts, mostAtOnce: 1 } });
+      }, RUN_TIMEOUT_MILLISECONDS);
+
+      it("keeps the keeper for another try after a refused start", async () => {
+        const report = await behaving("askedTwice", '(number) => ({ start: () => { if (number === 1) throw new Error("no host today"); } })');
+        expect(report).toMatchObject({ first: expect.stringContaining("no host today") as string, second: "host 2" });
+        expect(readFileSync(`${sign()}.log`, "utf8").split("started").length - 1).toBe(1);
+      }, RUN_TIMEOUT_MILLISECONDS);
+    });
+
+    it("starts another keeper for one that ended by itself, and closes it with the last folder", async () => {
+      expect(await played("kept")).toMatchObject({ first: "host 1", after: "host 2" });
+      const started = "started session opencode-loader --for";
+      expect(readFileSync(`${sign()}.log`, "utf8").trim().split("\n")).toEqual([started, "ended", started, "closed"]);
+    }, RUN_TIMEOUT_MILLISECONDS);
+  });
+
+  it("tells why the providers beside OpenCode were not started when the host refuses", async () => {
+    const restores = [replacedInProcessEntry(home, () => NO_HOST), replacedKeeper(home, REFUSING_KEEPER)];
+    try {
+      const report = await loaded(process.execPath, []);
+      expectRefused(report, "no host today");
+      expect(report.ours.outcome).toContain("numbers-provider needs a newer host\nfix: update it");
+    } finally {
+      restores.forEach((restore) => restore());
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
   it("starts one host though folders come and go before it is up", async () => {
     const restore = replacedInProcessEntry(home, countingStart);
     try {
@@ -551,7 +812,7 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
     const report = await loaded<{ listedAtOnce: string[]; outcome: string }>(process.execPath, [], ["gone", "claude-gone"]);
 
     expect(report.listedAtOnce).toEqual([MODEL, "claude-gone"]);
-    expect(report.outcome).toMatch(/none of its providers offers claude-gone[^]*spisor-host action opencode-loader/);
+    expect(report.outcome).toMatch(/no running provider offers a model for claude-gone[^]*the interface, which opencode-loader opens/);
     expect(keptIds()).toEqual([MODEL]);
   }, RUN_TIMEOUT_MILLISECONDS);
 
@@ -578,7 +839,27 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
 
   it("answers a request for a model nobody offers though its folder unloads while it waits", async () => {
     const report = await loaded<Asked>(process.execPath, [], ["unloading"]);
-    expect(report.outcome).toContain("none of its providers offers claude-gone");
+    expect(report.outcome).toContain("no running provider offers a model for claude-gone");
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("tells the front door's reason, which names the provider, for a model mapped to one that is not installed", async () => {
+    const forget = storeModelMap(home, { sonnet: [{ provider: "alpha", model: "m" }] });
+    try {
+      const report = await loaded<Asked>(process.execPath, [], ["gone", "claude-sonnet-gone"]);
+      expect(report.outcome).toContain("the provider alpha is not running");
+    } finally {
+      forget();
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("names the interface to who asks for a model while no provider is there", async () => {
+    await setLoaderSetting(home, `plugins.${PROVIDER}.enabled`, false);
+    try {
+      const report = await loaded<Asked>(process.execPath, [], ["gone", "claude-sonnet-gone"]);
+      expect(report.outcome).toContain("fix: install a provider or sign in to one in the interface, which opencode-loader opens, then open OpenCode again");
+    } finally {
+      await setLoaderSetting(home, `plugins.${PROVIDER}.enabled`, true);
+    }
   }, RUN_TIMEOUT_MILLISECONDS);
 
   it("still takes a model last used under an earlier provider id for its own, and serves or refuses it", async () => {
@@ -591,7 +872,7 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
       const report = await loaded<Record<"atOnce" | "later" | "gone", Asked>>(process.execPath, [], ["renamed", "former"]);
       expect(report.atOnce).toMatchObject({ provider: "former", outcome: SERVED });
       expect(report.later).toMatchObject({ provider: "former", outcome: SERVED });
-      expect(report.gone).toMatchObject({ provider: "former", outcome: expect.stringContaining("none of its providers offers claude-gone") as string });
+      expect(report.gone).toMatchObject({ provider: "former", outcome: expect.stringContaining("no running provider offers a model for claude-gone") as string });
     }
   }, RUN_TIMEOUT_MILLISECONDS);
 
@@ -637,9 +918,29 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
     try {
       const report = await loaded(process.execPath, []);
       expectRefused(report, "plugins.opencode-proxy.enabled");
-      expect(report.stderr).toContain("plugins.opencode-proxy.enabled");
+      expect(report.stderr.split("spisor did not start opencode-loader").length - 1).toBe(1);
+      expect(report.ours.outcome).not.toContain("the host ended by itself");
     } finally {
       await setLoaderSetting(home, "plugins.opencode-proxy.enabled", true);
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it.each([
+    ["is gone", undefined],
+    ["is empty", ""],
+    ["says nothing", "null"],
+  ])("tells once what mends the record of what is in use when it %s", async (_what, text) => {
+    const record = join(home.places.SPISOR_CACHE!, "hosts", "spisor-host.json");
+    const kept = readFileSync(record);
+    if (text === undefined) rmSync(record);
+    else writeFileSync(record, text);
+    try {
+      const report = await loaded(process.execPath, []);
+      expectRefused(report, `${record}, which records what is in use, cannot be read`);
+      expect(report.ours.outcome.match(/^fix: /gm)).toHaveLength(1);
+      expect(report.ours.outcome).not.toMatch(/no such file|JSON input|Cannot read properties|run spisor-host/);
+    } finally {
+      writeFileSync(record, kept);
     }
   }, RUN_TIMEOUT_MILLISECONDS);
 

@@ -102,8 +102,11 @@ class Folder {
   #registry = new Map<string, Listed>();
   #answers: { type: "assistant"; model: ModelRef }[] = [];
   #session: { id: string; model?: ModelRef } = { id: SESSION };
-  /** The model OpenCode's configuration names, the one last used, and those its agents name. */
-  configured: ModelRef | undefined;
+  /** OpenCode builds its whole model list anew for each transform registered or disposed, and runs those that stay. */
+  readonly #modelTransforms = new Set<(editor: unknown) => void>();
+  #configured: ModelRef | undefined;
+  modelBuilds = 0;
+  /** The model last used, and those OpenCode's agents name. */
   lastUsed: ModelRef | undefined;
   agents: { id: string; mode: string; model?: ModelRef }[] = [{ id: "build", mode: "primary" }];
   /** Whether the user connected an account to OpenCode's own provider, or configured a key of theirs for it. */
@@ -127,6 +130,16 @@ class Folder {
     return folder;
   }
 
+  /** The model OpenCode's configuration names, which it reads again when the user changes it. */
+  get configured(): ModelRef | undefined {
+    return this.#configured;
+  }
+
+  set configured(model: ModelRef | undefined) {
+    this.#configured = model;
+    this.#modelsBuilt();
+  }
+
   /** The models of this loader's provider that are listed now. */
   get ours(): string[] {
     return this.modelsOf(OURS.providerID);
@@ -147,6 +160,12 @@ class Folder {
     const chosen = model ?? [this.configured, this.lastUsed].find((each) => each !== undefined && this.#lists(each)) ?? OWN;
     const answer = this.#lists(chosen) ? await this.requested(chosen) : "not listed";
     return { milliseconds: Date.now() - askedAt, provider: chosen.providerID, outcome: answer };
+  }
+
+  /** Begins a session that has no answer yet. */
+  begun(): this {
+    this.#answers = [];
+    return this;
   }
 
   /** Sends a session's first prompt as the program `by` does, naming `taken` or, for none, having OpenCode pick. */
@@ -202,12 +221,17 @@ class Folder {
     this.#registry = registry;
   }
 
+  #modelsBuilt(): void {
+    this.modelBuilds += 1;
+    const configured = this.#configured === undefined ? undefined : { providerID: this.#configured.providerID, modelID: this.#configured.id };
+    for (const transform of this.#modelTransforms) transform({ default: { get: () => configured } });
+  }
+
   #context(): unknown {
     const registered = <Item,>(items: Set<Item>, item: Item) => {
       items.add(item);
       return { dispose: async () => void items.delete(item) };
     };
-    const configured = { get: () => (this.configured === undefined ? undefined : { providerID: this.configured.providerID, modelID: this.configured.id }) };
     return {
       provider: {
         transform: async (transform: (editor: unknown) => void) => {
@@ -220,8 +244,9 @@ class Folder {
       model: {
         list: async () => ({ data: [...this.#registry.values()].flatMap(({ provider, models }) => [...models.keys()].map((id) => ({ providerID: provider.id, id }))) }),
         transform: async (transform: (editor: unknown) => void) => {
-          transform({ default: configured });
-          return { dispose: async () => undefined };
+          const { dispose } = registered(this.#modelTransforms, transform);
+          this.#modelsBuilt();
+          return { dispose: async () => dispose().then(() => this.#modelsBuilt()) };
         },
       },
       plugin: { list: async () => ({ data: this.#isLoaded ? [{ id: "opencode-loader" }] : [] }) },
@@ -268,6 +293,20 @@ class Folder {
 /** What a host replaced for the test counted of itself. */
 function countedHosts(): { starts: number; stops: number; stopRequests?: number } {
   return (globalThis as { countedHosts?: { starts: number; stops: number; stopRequests?: number } }).countedHosts!;
+}
+
+/** Has a host that `HOST_THAT_TAKES_ITS_TIME` replaced take `milliseconds` for each answer it begins from now on. */
+function answersTake(milliseconds: number): void {
+  (globalThis as { answerMilliseconds?: number }).answerMilliseconds = milliseconds;
+}
+
+/** Has the replaced keeper, which looks for the file, say that a provider serves that did not. */
+function providerCame(): void {
+  writeFileSync(given!, "");
+}
+
+function pause(milliseconds: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
 /** Writes the models the user picked in OpenCode's terminal as that keeps them. */
@@ -332,6 +371,19 @@ const scenarios: Record<string, () => Promise<object>> = {
     }
     return { answers };
   },
+  /** The first prompts of sessions whose model the terminal took, each after the user configured another, and how often OpenCode built its model list for each. */
+  async configuredWhileRunning() {
+    const folder = await Folder.of(await loaded());
+    const wentTo = [];
+    const builds = [];
+    for (const configured of [OWN, OURS, OWN, undefined]) {
+      folder.configured = configured;
+      const built = folder.modelBuilds;
+      wentTo.push((await folder.begun().askedBy("terminal", FREE)).provider);
+      builds.push(folder.modelBuilds - built);
+    }
+    return { wentTo, builds };
+  },
   /** One session's prompts whose model nobody chose, to a host that does not come: at first, at once after, and later. */
   async sentAgain() {
     const folder = await Folder.of(await loaded());
@@ -366,6 +418,165 @@ const scenarios: Record<string, () => Promise<object>> = {
     for (const generation of [0, 1, 2]) await (await Folder.of(await loaded(generation))).unload();
     const stays = await Folder.of(await loaded(3));
     return { outcome: (await stays.asked(OURS)).outcome };
+  },
+  /** Two folders whose host is asked for a swap with no answer running, and with one that is soon over. */
+  async swapped() {
+    answersTake(0);
+    const [left, right] = await Promise.all([Folder.of(await loaded()), Folder.of(await loaded())]);
+    const [first] = (await Promise.all([left.asked(OURS), right.asked(OURS)])).map(({ outcome }) => outcome);
+    providerCame();
+    await until(() => countedHosts().starts === 2);
+    const atOnce = [await left.requested(OURS), await right.requested(OURS)];
+    answersTake(1000);
+    const running = left.requested(OURS);
+    await pause(100);
+    answersTake(0);
+    providerCame();
+    await pause(400);
+    const meanwhile = await timed(() => right.requested(OURS));
+    const startsWhileRunning = countedHosts().starts;
+    const ran = await running;
+    await until(() => countedHosts().starts === 3);
+    const after = await right.requested(OURS);
+    await Promise.all([left.unload(), right.unload()]);
+    return { first, atOnce, meanwhile, startsWhileRunning, ran, after };
+  },
+  /** Answers that overlap without a pause, each begun as the one before is half over, while a swap is due. */
+  async overlapping() {
+    answersTake(400);
+    const folder = await Folder.of(await loaded());
+    await folder.asked(OURS);
+    const asked = [timed(() => folder.requested(OURS))];
+    await pause(100);
+    providerCame();
+    while (countedHosts().starts === 1 && asked.length < 60) {
+      asked.push(timed(() => folder.requested(OURS)));
+      await pause(200);
+    }
+    const answers = await Promise.all(asked);
+    const after = await folder.requested(OURS);
+    await folder.unload();
+    return { outcomes: [...new Set(answers.map(({ answer }) => answer))], longest: Math.max(...answers.map(({ milliseconds }) => milliseconds)), after };
+  },
+  /** An answer longer than any hold, beside short ones each a moment after the other. */
+  async long() {
+    const folder = await Folder.of(await loaded());
+    answersTake(0);
+    await folder.asked(OURS);
+    answersTake(6000);
+    const long = timed(() => folder.requested(OURS));
+    await pause(100);
+    answersTake(0);
+    providerCame();
+    const short: number[] = [];
+    let isOver = false;
+    void long.then(() => (isOver = true));
+    while (!isOver) {
+      short.push((await timed(() => folder.requested(OURS))).milliseconds);
+      await pause(50);
+    }
+    await until(() => countedHosts().starts === 2);
+    const after = await folder.requested(OURS);
+    await folder.unload();
+    return { long: await long, waits: short.filter((milliseconds) => milliseconds > 500), after };
+  },
+  /** Three agents, each with one answer after the other, so long that a hold is over before those that run are. */
+  async agents() {
+    answersTake(1500);
+    const folder = await Folder.of(await loaded());
+    await folder.asked(OURS);
+    const outcomes = new Set<string>();
+    const endAt = Date.now() + 12000;
+    const agent = async (delay: number): Promise<void> => {
+      await pause(delay);
+      while (Date.now() < endAt) outcomes.add(await folder.requested(OURS));
+    };
+    const agents = [agent(0), agent(500), agent(1000)];
+    await pause(1200);
+    providerCame();
+    await Promise.all(agents);
+    await until(() => countedHosts().starts === 2);
+    const after = await folder.requested(OURS);
+    await folder.unload();
+    return { outcomes: [...outcomes].sort(), after };
+  },
+  /** A request that waits as the host is swapped, long after its folder was loaded. */
+  async waitingAtSwap() {
+    answersTake(0);
+    const folder = await Folder.of(await loaded());
+    const waited = folder.asked(OURS);
+    await until(() => countedHosts()?.starts === 1);
+    await pause(4000);
+    providerCame();
+    return { ...(await Promise.race([waited, pause(20000).then(() => ({ milliseconds: 20000, outcome: "no answer" }))])) };
+  },
+  /** A folder whose front door has not set up as the host is swapped. */
+  async stuckAtSwap() {
+    answersTake(0);
+    const folder = await Folder.of(await loaded());
+    await until(() => countedHosts()?.starts === 1);
+    await pause(500);
+    providerCame();
+    await pause(500);
+    const first = await folder.asked(OURS);
+    await pause(4000);
+    return { ...first, later: (await folder.asked(OURS)).outcome };
+  },
+  /** A prompt whose host ended by itself once it was up. */
+  async endedByItself() {
+    const folder = await Folder.of(await loaded());
+    await until(() => countedHosts()?.starts === 1);
+    await pause(4000);
+    return { ...(await folder.asked(OURS)) };
+  },
+  /** A prompt while what an older version of the entry shares in this process has a host, for `given` milliseconds. */
+  async updated() {
+    const older: { held?: object; stopped: Promise<void> } = { held: {}, stopped: Promise.resolve() };
+    (globalThis as Record<symbol, unknown>)[Symbol.for("spisor in-process opencode-loader 0")] = older;
+    void pause(Number(given) / 2).then(() => Object.assign(older, { held: undefined, stopped: pause(Number(given) / 2) }));
+    return { ...(await (await Folder.of(await loaded())).asked(OURS)) };
+  },
+  /** A folder that goes while a start is under way that is then refused. */
+  async goneBeforeRefusal() {
+    const folder = await Folder.of(await loaded());
+    await pause(200);
+    await folder.unload();
+    await pause(2500);
+    return { keeper: readFileSync(`${given!}.log`, "utf8").trim().split("\n").at(-1) };
+  },
+  /** A prompt, and another once a refused start may be tried again. */
+  async askedTwice() {
+    const folder = await Folder.of(await loaded());
+    const first = (await folder.asked(OURS)).outcome;
+    await pause(4000);
+    return { first, second: (await folder.asked(OURS)).outcome };
+  },
+  /** A folder that goes during a hold, and what then still keeps the process alive. */
+  async heldAtUnload() {
+    answersTake(0);
+    const folder = await Folder.of(await loaded());
+    await folder.asked(OURS);
+    answersTake(2500);
+    const running = folder.requested(OURS);
+    await pause(100);
+    providerCame();
+    await pause(1500);
+    await folder.unload();
+    await running;
+    await pause(1500);
+    return { timers: process.getActiveResourcesInfo().filter((resource) => resource === "Timeout").length };
+  },
+  /** A folder whose keeper ends by itself, then unloads. */
+  async kept() {
+    answersTake(0);
+    const folder = await Folder.of(await loaded());
+    const first = (await folder.asked(OURS)).outcome;
+    writeFileSync(`${given!}.end`, "");
+    await until(() => countedHosts().starts === 2);
+    const after = await folder.requested(OURS);
+    await folder.unload();
+    await pause(500);
+    return { first, after };
   },
   /** A request that waits for the host while its folder unloads. */
   async waiting() {

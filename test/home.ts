@@ -1,6 +1,6 @@
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { bundlePlugin } from "@weivel/typescript/bundle";
 import type { BoundDefinition } from "@weivel/typescript/host";
 import { describedLibrary } from "@weivel/typescript/testing";
@@ -165,24 +165,52 @@ export function setLoaderSetting(home: Home, key: string, value: unknown): Promi
   });
 }
 
+type Bound = "START_BOUND_MILLISECONDS" | "STOP_BOUND_MILLISECONDS" | "SETTLE_MILLISECONDS" | "QUIET_MILLISECONDS" | "HOLD_MILLISECONDS";
+
 /** Shortens a bound the written entry waits out, so that a test need not. */
-export function shortenedBound(home: Home, name: "START_BOUND_MILLISECONDS" | "SETTLE_MILLISECONDS", milliseconds: number): void {
+export function shortenedBound(home: Home, name: Bound, milliseconds: number): void {
   const text = readFileSync(home.entry, "utf8");
   const shortened = text.replace(new RegExp(`(const ${name} = )\\d+`), `$1${milliseconds}`);
   if (shortened === text) throw new Error(`${home.entry} names no other ${name}`);
   writeFileSync(home.entry, shortened);
 }
 
+/** Has the written entry run `script` with this Node in the place of spisor-host's session, until the answer is called. */
+export function replacedKeeper(home: Home, script: string): () => void {
+  const path = join(home.base, "keeper.mjs");
+  const text = readFileSync(home.entry, "utf8");
+  writeFileSync(path, script);
+  const written = text.replace(/^const BOOT = .*$/m, `const BOOT = ${JSON.stringify(process.execPath)};`).replace(/^const BOOTED_HOST = .*$/m, `const BOOTED_HOST = ${JSON.stringify(path)};`);
+  if (written === text) throw new Error(`${home.entry} names no program that keeps the session`);
+  writeFileSync(home.entry, written);
+  return () => writeFileSync(home.entry, text);
+}
+
+/** Stores a model map in the settings of opencode-proxy, which had none stored, until the answer is called. */
+export function storeModelMap(home: Home, modelMap: object): () => void {
+  mkdirSync(dirname(home.frontDoorSettings), { recursive: true });
+  writeFileSync(home.frontDoorSettings, JSON.stringify({ routing: { modelMap } }), { flag: "wx" });
+  return () => rmSync(home.frontDoorSettings);
+}
+
 /** The installed typescript-host bundle the in-process entry loads: its folder in the home's cache. */
 export function installedLanguageHost(home: Home): string {
-  const hint = JSON.parse(readFileSync(join(home.places.SPISOR_CACHE!, "hosts", "typescript-host.json"), "utf8")) as { host: string };
-  return join(home.places.SPISOR_CACHE!, "bundles", "typescript-host", hint.host);
+  const cache = home.places.SPISOR_CACHE!;
+  const inUse = JSON.parse(readFileSync(join(cache, "hosts", "spisor-host.json"), "utf8")) as { hosts: Record<string, { host: string }> };
+  return join(cache, "bundles", "typescript-host", inUse.hosts["typescript-host"]!.host);
 }
 
 /** The files in `state` that record a run of the loader's host, a killed one's until the next start reads them. */
 export function runRecords(state: string): string[] {
   const folder = join(state, "bundles", "runs", LOADER);
   return existsSync(folder) ? readdirSync(folder) : [];
+}
+
+/** The process running the layer of this loader in `language` beside the application, or undefined while none does. */
+export function layerProcess(state: string, language: string): number | undefined {
+  const path = join(state, "processes", `${LOADER}.${language}.json`);
+  if (!existsSync(path)) return undefined;
+  return (JSON.parse(readFileSync(path, "utf8")) as { pid: number | null }).pid ?? undefined;
 }
 
 /** The runs in `state` that runtime takes for living, as every start asks, which deletes the records of the others. */
