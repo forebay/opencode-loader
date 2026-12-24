@@ -925,6 +925,25 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
     }
   }, RUN_TIMEOUT_MILLISECONDS);
 
+  it.each([
+    ["is gone", undefined],
+    ["is empty", ""],
+    ["says nothing", "null"],
+  ])("tells once what mends the record of what is in use when it %s", async (_what, text) => {
+    const record = join(home.places.SPISOR_CACHE!, "hosts", "spisor-host.json");
+    const kept = readFileSync(record);
+    if (text === undefined) rmSync(record);
+    else writeFileSync(record, text);
+    try {
+      const report = await loaded(process.execPath, []);
+      expectRefused(report, `${record}, which records what is in use, cannot be read`);
+      expect(report.ours.outcome.match(/^fix: /gm)).toHaveLength(1);
+      expect(report.ours.outcome).not.toMatch(/no such file|JSON input|Cannot read properties|run spisor-host/);
+    } finally {
+      writeFileSync(record, kept);
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
   it("answers with the reason once the bundle's koffi is gone, which Bun never fetches", async () => {
     const koffi = join(installedLanguageHost(home), "node_modules", "koffi");
     renameSync(koffi, `${koffi}.away`);
