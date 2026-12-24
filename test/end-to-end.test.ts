@@ -45,7 +45,7 @@ const ASKED_NO_MODEL = ["run", "--title", "asked", "say hi"];
 const ASKED_OWN = ["run", "--title", "asked", "-m", OWN_MODEL, "say hi"];
 
 /** A provider written in C, which runs in a process of its own beside OpenCode, and what it answers. */
-const C_PROVIDER = "provider-stub";
+const C_PROVIDER = "connector-stub";
 const C_SERVED = "served by stub-model";
 const ASKED_C = ["run", "--title", "asked", "-m", `${PROVIDER_ID}/stub-model`, "say hi"];
 /** Longer than another keeper takes to be started and another answer to come meanwhile. */
