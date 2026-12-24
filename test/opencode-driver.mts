@@ -446,8 +446,9 @@ const scenarios: Record<string, () => Promise<object>> = {
     answersTake(400);
     const folder = await Folder.of(await loaded());
     await folder.asked(OURS);
+    const asked = [timed(() => folder.requested(OURS))];
+    await pause(100);
     providerCame();
-    const asked: Promise<{ answer: string; milliseconds: number }>[] = [];
     while (countedHosts().starts === 1 && asked.length < 60) {
       asked.push(timed(() => folder.requested(OURS)));
       await pause(200);

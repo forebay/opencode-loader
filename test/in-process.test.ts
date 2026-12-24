@@ -709,7 +709,7 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
 
       it.each([
         ["starts its host once that of an older version of the entry was stopped", 2000, "host 1", 1],
-        ["starts none beside that of an older version of the entry which still answers", 3600000, "the entry from before the update still answers", 0],
+        ["starts none beside that of an older version of the entry which still answers", 3600000, "the entry from before the update has not let go of its host", 0],
       ])("%s", async (_what, milliseconds, outcome, starts) => {
         restores.push(replacedInProcessEntry(home, () => HOST_BY_NUMBER("() => ({})")));
         const report = await loaded<Asked>(process.execPath, [], ["updated", String(milliseconds)]);
@@ -918,7 +918,8 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
     try {
       const report = await loaded(process.execPath, []);
       expectRefused(report, "plugins.opencode-proxy.enabled");
-      expect(report.stderr).toContain("plugins.opencode-proxy.enabled");
+      expect(report.stderr.split("spisor did not start opencode-loader").length - 1).toBe(1);
+      expect(report.ours.outcome).not.toContain("the host ended by itself");
     } finally {
       await setLoaderSetting(home, "plugins.opencode-proxy.enabled", true);
     }

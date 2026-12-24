@@ -195,8 +195,9 @@ export function storeModelMap(home: Home, modelMap: object): () => void {
 
 /** The installed typescript-host bundle the in-process entry loads: its folder in the home's cache. */
 export function installedLanguageHost(home: Home): string {
-  const hint = JSON.parse(readFileSync(join(home.places.SPISOR_CACHE!, "hosts", "typescript-host.json"), "utf8")) as { host: string };
-  return join(home.places.SPISOR_CACHE!, "bundles", "typescript-host", hint.host);
+  const cache = home.places.SPISOR_CACHE!;
+  const inUse = JSON.parse(readFileSync(join(cache, "hosts", "spisor-host.json"), "utf8")) as { hosts: Record<string, { host: string }> };
+  return join(cache, "bundles", "typescript-host", inUse.hosts["typescript-host"]!.host);
 }
 
 /** The files in `state` that record a run of the loader's host, a killed one's until the next start reads them. */
