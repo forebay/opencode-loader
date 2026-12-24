@@ -37,7 +37,7 @@
           "{{home}}/plugin/stub-auth.js",
           "{{home}}/frontdoor"
         ],
-        "message": "files of the loader and its login plugins from before spisor still lie in OpenCode's folder",
+        "message": "files of the loader and its login plugins from before spisor still lie in OpenCode's folder, which tries to load the plugins among them at every start",
         "fix": "move them out of that folder yourself when you no longer use them; nothing here moves or deletes them"
       }
     }
