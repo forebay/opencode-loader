@@ -64,7 +64,7 @@
       "at": [
         "github:1434914426"
       ],
-      "commit": "034e988ebf0b394f58ada693998a04b566e53965",
+      "commit": "92ce62e0b98f0e7a653e359cb9f4375a5d1e548b",
       "path": "siblings/library",
       "nested": [
         "core",
@@ -80,7 +80,7 @@
       "at": [
         "github:1434954468"
       ],
-      "commit": "10f4f94f13cbb521891cab7eadfe94427282bbc7",
+      "commit": "f995552e21fb9150a3cb81b3078b14ed0519aed6",
       "path": "siblings/forebay-library",
       "nested": [
         "library",
@@ -97,7 +97,7 @@
       "at": [
         "github:1302024860"
       ],
-      "commit": "e5353330d65d8ccdd4d2011d04bef3710a04ffbf",
+      "commit": "330e40e6be6b548b44173ea3205c9c84d97a6450",
       "path": "siblings/opencode-proxy"
     },
     {
@@ -105,7 +105,7 @@
       "at": [
         "github:1273458748"
       ],
-      "commit": "19c42c4cbba427b91866336a35d05561db922161",
+      "commit": "f482d1e10eda9d8ce837e44e91862fab883fb2ee",
       "path": "siblings/provider-stub",
       "nested": [
         "forebay-library",
