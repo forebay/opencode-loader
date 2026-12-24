@@ -843,7 +843,7 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
   }, RUN_TIMEOUT_MILLISECONDS);
 
   it("tells the front door's reason, which names the provider, for a model mapped to one that is not installed", async () => {
-    const forget = storeModelMap(home, { sonnet: [{ provider: "alpha", model: "m" }] });
+    const forget = storeModelMap(home, { "claude-sonnet-gone": [{ provider: "alpha", model: "m" }] });
     try {
       const report = await loaded<Asked>(process.execPath, [], ["gone", "claude-sonnet-gone"]);
       expect(report.outcome).toContain("the provider alpha is not running");
