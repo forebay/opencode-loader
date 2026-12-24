@@ -635,7 +635,7 @@ describe.runIf(ROOT !== undefined).each(OPENCODE_VERSIONS.slice(-1))("opencode-l
       const refused = [await asked(), await asked()];
 
       for (const { stdout, stderr, code } of refused) {
-        expect(stderr, stdout).toContain(`the provider ${C_PROVIDER} is switched off, so nothing serves stub-model: switch it on again or choose another model in the interface, which ${LOADER} opens`);
+        expect(stderr, stdout).toContain(`the provider ${C_PROVIDER} is switched off, so nothing serves stub-model: switch it on again in the interface, which ${LOADER} opens, or pick another model with /models`);
         expect(code).toBe(1);
       }
       expect(accounts()).toBe(accountsBefore);

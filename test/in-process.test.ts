@@ -812,7 +812,7 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
     const report = await loaded<{ listedAtOnce: string[]; outcome: string }>(process.execPath, [], ["gone", "claude-gone"]);
 
     expect(report.listedAtOnce).toEqual([MODEL, "claude-gone"]);
-    expect(report.outcome).toMatch(/no running provider offers a model for claude-gone[^]*the interface, which opencode-loader opens/);
+    expect(report.outcome).toMatch(/no running provider offers claude-gone[^]*the interface, which opencode-loader opens/);
     expect(keptIds()).toEqual([MODEL]);
   }, RUN_TIMEOUT_MILLISECONDS);
 
@@ -839,7 +839,7 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
 
   it("answers a request for a model nobody offers though its folder unloads while it waits", async () => {
     const report = await loaded<Asked>(process.execPath, [], ["unloading"]);
-    expect(report.outcome).toContain("no running provider offers a model for claude-gone");
+    expect(report.outcome).toContain("no running provider offers claude-gone");
   }, RUN_TIMEOUT_MILLISECONDS);
 
   it("tells the front door's reason, which names the provider, for a model mapped to one that is not installed", async () => {
@@ -872,7 +872,7 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
       const report = await loaded<Record<"atOnce" | "later" | "gone", Asked>>(process.execPath, [], ["renamed", "former"]);
       expect(report.atOnce).toMatchObject({ provider: "former", outcome: SERVED });
       expect(report.later).toMatchObject({ provider: "former", outcome: SERVED });
-      expect(report.gone).toMatchObject({ provider: "former", outcome: expect.stringContaining("no running provider offers a model for claude-gone") as string });
+      expect(report.gone).toMatchObject({ provider: "former", outcome: expect.stringContaining("no running provider offers claude-gone") as string });
     }
   }, RUN_TIMEOUT_MILLISECONDS);
 
