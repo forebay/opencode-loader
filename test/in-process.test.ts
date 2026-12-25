@@ -533,6 +533,12 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
     expect(await loaded<object>(process.execPath, [], ["agentChanged"])).toMatchObject({ wentTo: ["own", "own"] });
   }, RUN_TIMEOUT_MILLISECONDS);
 
+  it("takes no second Enter for a yes to the free model of another agent, but the user's pick", async () => {
+    const { outcomes } = await loaded<{ outcomes: string[][] }>(process.execPath, [], ["agentChangedSentAgain"]);
+    const refusal = expect.stringContaining(CHOOSE) as string;
+    expect(outcomes).toEqual(Array.from({ length: 2 }, () => [refusal, refusal, "sent"]));
+  }, RUN_TIMEOUT_MILLISECONDS);
+
   it("leaves a session the free model the user picked though it is compacted since", async () => {
     expect(await loaded<object>(process.execPath, [], ["compacted"])).toMatchObject({ wentTo: ["free", "free"] });
   }, RUN_TIMEOUT_MILLISECONDS);
