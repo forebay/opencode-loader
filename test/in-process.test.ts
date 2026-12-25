@@ -474,6 +474,8 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
     ["the user's model, the configured one being nobody's", { by: "terminal", takes: "own", configured: "unknown" }, "own, sent"],
     ["a model named to run", { by: "run", takes: "free", configured: "ours" }, "free, sent"],
     ["none named to run, ours being used last", { by: "run", lastUsed: "ours" }, "forebay, served"],
+    ["none named to run, the default agent having the user's and ours being configured", { by: "run", ofAgent: "own", configured: "ours" }, "own, sent"],
+    ["none named to run, the default agent having a free one", { by: "run", ofAgent: "free" }, "free, sent"],
     ["none named to run", { by: "run" }, "refused"],
   ];
 
@@ -525,6 +527,24 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
   it.each(["own", "free"])("leaves the model of a user's command alone, %s, as a first prompt and after an answer", async (model) => {
     const { wentTo } = await loaded<{ wentTo: string[][] }>(process.execPath, [], ["command", model]);
     expect(wentTo).toEqual([[model, "sent"], [model, "sent"]]);
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("lets no free model answer that the terminal took for another agent of a session", async () => {
+    expect(await loaded<object>(process.execPath, [], ["agentChanged"])).toMatchObject({ wentTo: ["own", "own"] });
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("leaves a session the free model the user picked though it is compacted since", async () => {
+    expect(await loaded<object>(process.execPath, [], ["compacted"])).toMatchObject({ wentTo: ["free", "free"] });
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("sets no model while the user has this loader's front door disabled", async () => {
+    await setLoaderSetting(home, "plugins.opencode-proxy.enabled", false);
+    try {
+      const report = await loaded<{ outcome: string; model?: object }>(process.execPath, [], ["switchedOff"]);
+      expect([report.outcome, report.model]).toEqual(["sent", undefined]);
+    } finally {
+      await setLoaderSetting(home, "plugins.opencode-proxy.enabled", true);
+    }
   }, RUN_TIMEOUT_MILLISECONDS);
 
   it("lets a free model take a turn no prompt began only where it answered before", async () => {

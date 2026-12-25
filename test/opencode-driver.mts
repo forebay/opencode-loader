@@ -38,6 +38,8 @@ interface Case {
   /** What OpenCode's configuration names, and the session last used in the folder. */
   configured?: Named;
   lastUsed?: Named;
+  /** The model of OpenCode's default agent, which a session that names none runs on. */
+  ofAgent?: Named;
   /** The models the user picked in OpenCode's terminal, the newest first, and whether that was before its server ran. */
   picked?: Named[];
   pickedBefore?: boolean;
@@ -100,8 +102,8 @@ class Folder {
   readonly #hooks = new Set<{ name: string; run: Hook; providerID?: string }>();
   readonly #listeners = new Set<Listener>();
   #registry = new Map<string, Listed>();
-  #answers: { type: "assistant"; model: ModelRef; error?: { message: string } }[] = [];
-  #session: { id: string; model?: ModelRef } = { id: SESSION };
+  #answers: { type: "assistant"; model: ModelRef; agent?: string; error?: { message: string } }[] = [];
+  #session: { id: string; model?: ModelRef; agent?: string } = { id: SESSION };
   /** The sessions before this one, the newest first: the model each has, and whether that ever answered in it. */
   before: { id: string; model: ModelRef; answered: boolean }[] = [];
   /** OpenCode builds its whole model list anew for each transform registered or disposed, and runs those that stay. */
@@ -194,7 +196,11 @@ class Folder {
 
   /** What OpenCode runs the session on: its model, or else the configured one, the newest session's, or the first it lists. */
   get #picked(): ModelRef {
-    return this.#session.model ?? [this.configured, this.before[0]?.model, this.lastUsed].find((each) => each !== undefined && this.#lists(each)) ?? FREE;
+    return this.#session.model ?? [this.agents[0]?.model, this.configured, this.before[0]?.model, this.lastUsed].find((each) => each !== undefined && this.#lists(each)) ?? FREE;
+  }
+
+  get model(): ModelRef | undefined {
+    return this.#session.model;
   }
 
   /** Sets the session's model as a program or a command does, which OpenCode tells with the one before. */
@@ -210,8 +216,18 @@ class Folder {
     for (const hook of this.#hooksOf("prompt")) await hook.run({ sessionID: this.#session.id, ...SHAPES.terminal() });
     const model = this.#picked;
     const outcome = this.#lists(model) ? await this.requested(model) : "not listed";
-    this.#answers.push({ type: "assistant", model, ...(outcome === "sent" || outcome.startsWith("served") ? {} : { error: { message: outcome } }) });
+    this.#answers.push({ type: "assistant", model, agent: this.#session.agent, ...(outcome === "sent" || outcome.startsWith("served") ? {} : { error: { message: outcome } }) });
     return { provider: model.providerID, outcome };
+  }
+
+  /** Has the session answered by `model` before this server ran, or, for none, compacted, so that OpenCode tells no answer. */
+  told(model?: ModelRef): void {
+    this.#answers = model === undefined ? [] : [{ type: "assistant", model, agent: this.#session.agent }];
+  }
+
+  /** Has the session go on with another agent, as the terminal does with the next prompt. */
+  switchedAgent(agent: string): void {
+    this.#session = { ...this.#session, agent };
   }
 
   /** Begins another session, the one before it staying as the newest. */
@@ -219,7 +235,7 @@ class Folder {
     const answered = this.#answers.some(({ error }) => error === undefined);
     if (this.#session.model !== undefined) this.before.unshift({ id: this.#session.id, model: this.#session.model, answered });
     this.#answers = [];
-    this.#session = { id, ...(model === undefined ? {} : { model }) };
+    this.#session = { id, ...(model === undefined ? {} : { model, agent: "build" }) };
   }
 
   /** Sends a request for `model`, as a turn OpenCode takes up by itself does, with no prompt before it. */
@@ -414,9 +430,9 @@ const scenarios: Record<string, () => Promise<object>> = {
   async cases() {
     const answers = [];
     const modelOf = (name?: Named): ModelRef | undefined => (name === undefined ? undefined : NAMED[name]);
-    for (const { by, takes, configured, lastUsed, picked = [], pickedBefore = false, account, after = 0 } of JSON.parse(given!) as Case[]) {
+    for (const { by, takes, configured, lastUsed, picked = [], pickedBefore = false, account, ofAgent, after = 0 } of JSON.parse(given!) as Case[]) {
       pick(picked, pickedBefore);
-      const folder = Object.assign(await Folder.of(await loaded()), { configured: modelOf(configured), lastUsed: modelOf(lastUsed), account });
+      const folder = Object.assign(await Folder.of(await loaded()), { configured: modelOf(configured), lastUsed: modelOf(lastUsed), account, ...(ofAgent === undefined ? {} : { agents: [{ id: "build", mode: "primary", model: modelOf(ofAgent) }] }) });
       await pause(after);
       const { answer, milliseconds } = await timed(() => folder.askedBy(by, modelOf(takes)));
       answers.push({ ...answer, title: folder.title, milliseconds });
@@ -489,6 +505,39 @@ const scenarios: Record<string, () => Promise<object>> = {
     folder.switched(model);
     await turn();
     return { wentTo: [first, await folder.sent()].map(({ provider, outcome }) => [provider, outcome]) };
+  },
+  /** Another agent in a session that the user's model answered, for which the terminal takes a free one: just after the server started, and later. */
+  async agentChanged() {
+    const folder = await Folder.of(await loaded());
+    folder.agents = [{ id: "build", mode: "primary" }, { id: "plan", mode: "primary" }];
+    const wentTo = [];
+    for (const isAnsweredHere of [false, true]) {
+      folder.another(`ses_${isAnsweredHere}`, OWN);
+      if (isAnsweredHere) await folder.sent();
+      else folder.told(OWN);
+      folder.switchedAgent("plan");
+      folder.switched(FREE);
+      await turn();
+      wentTo.push((await folder.sent()).provider);
+    }
+    return { wentTo };
+  },
+  /** A free model the user picked, in a session that is compacted, ours being configured. */
+  async compacted() {
+    const folder = Object.assign(await Folder.of(await loaded()), { configured: OURS });
+    pick(["free"], false);
+    folder.another("ses_compacted", FREE);
+    const before = await folder.sent();
+    pick([], true);
+    folder.told();
+    return { wentTo: [before, await folder.sent()].map(({ provider }) => provider) };
+  },
+  /** A session without a model whose prompt comes while the front door is switched off, which OpenCode runs as it does alone. */
+  async switchedOff() {
+    const folder = await Folder.of(await loaded());
+    folder.another("ses_run");
+    const { outcome } = await folder.sent();
+    return { outcome, model: folder.model };
   },
   /** A turn on a free model with no prompt before it: in a session it answered in, and in one it never did. */
   async unasked() {
