@@ -204,11 +204,14 @@ class Folder {
   }
 
   /** Sets the session's model as a program or a command does, which OpenCode tells with the one before. */
-  switched(model: ModelRef): void {
+  switched(model: ModelRef, isToldLate = false): () => void {
     const previous = this.#session.model;
-    if (previous?.providerID === model.providerID && previous.id === model.id) return;
+    if (previous?.providerID === model.providerID && previous.id === model.id) return () => undefined;
     this.#session = { ...this.#session, model };
-    this.#told("session.model.selected", { sessionID: this.#session.id, model, ...(previous === undefined ? {} : { previous }) });
+    const created = Date.now();
+    const tell = (): void => this.#told("session.model.selected", { sessionID: this.#session.id, model, ...(previous === undefined ? {} : { previous }) }, created);
+    if (!isToldLate) tell();
+    return isToldLate ? tell : () => undefined;
   }
 
   /** Sends a prompt into the session as it is, by the terminal. */
@@ -255,8 +258,8 @@ class Folder {
     this.#told("session.execution.interrupted", { sessionID: SESSION });
   }
 
-  #told(type: string, data: { sessionID?: string; model?: ModelRef; previous?: ModelRef }): void {
-    for (const listener of this.#listeners) listener({ type, created: Date.now(), data });
+  #told(type: string, data: { sessionID?: string; model?: ModelRef; previous?: ModelRef }, created = Date.now()): void {
+    for (const listener of this.#listeners) listener({ type, created, data });
   }
 
   #lists(model: ModelRef): boolean {
@@ -455,6 +458,7 @@ const scenarios: Record<string, () => Promise<object>> = {
   },
   /** One session's prompts whose model nobody chose: at first, at once after, later, and once the user picked it. */
   async sentAgain() {
+    pick([], true);
     const folder = await Folder.of(await loaded());
     const first = await folder.askedBy("terminal", FREE);
     const atOnce = await folder.askedBy("terminal", FREE);
@@ -521,6 +525,27 @@ const scenarios: Record<string, () => Promise<object>> = {
       wentTo.push((await folder.sent()).provider);
     }
     return { wentTo };
+  },
+  /** The same with the user's model gone: the prompt is sent twice, the switch being told late or in time, then after a pick. */
+  async agentChangedSentAgain() {
+    const outcomes = [];
+    for (const isToldLate of [false, true]) {
+      const folder = await Folder.of(await loaded(), []);
+      pick([], true);
+      folder.another(`ses_${isToldLate}`, OWN);
+      folder.told(OWN);
+      folder.switchedAgent("plan");
+      const tell = folder.switched(FREE, isToldLate);
+      await turn();
+      const first = await folder.sent();
+      tell();
+      await turn();
+      const second = await folder.sent();
+      pick(["free"], false);
+      outcomes.push([first, second, await folder.sent()].map(({ outcome }) => outcome));
+      await folder.unload();
+    }
+    return { outcomes };
   },
   /** A free model the user picked, in a session that is compacted, ours being configured. */
   async compacted() {
