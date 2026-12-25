@@ -1,0 +1,8 @@
+# What the last release holds of this repo: each program with its number, the commit it was built from, and where the
+# number stands. CI refuses a program that changed since and kept its number. The release writes the numbers and commits.
+program opencode-loader 1.15.0 174144086ab657b3b1d3eb4f5d0fc6712890b18b package.json "version":
+
+# No program is built from these.
+without * .github
+without * CONTENT.md
+without * test
