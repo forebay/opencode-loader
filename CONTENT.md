@@ -15,6 +15,27 @@ the provider that serves the model.
 Not released, and nobody has it installed yet. The npm package `opencode-loader` 1.13.0 is an older, different program
 and not this one.
 
+## Which model answers
+
+OpenCode brings free models of its own, which need no account. For a moment after its start it lists nothing else, so a
+prompt sent then would go to one of them, and nobody chose it. With this loader:
+
+- A prompt goes to the model you chose: with `/models`, with `--model`, or as `model` in `opencode.json`.
+- When you chose none, or the one you chose is not offered any more, the prompt is not sent. OpenCode shows the reason,
+  and `opencode run` ends with exit code 1. Sending it again does not choose a model.
+- One of OpenCode's free models answers when you chose it in one of these ways.
+- When it cannot be told who chose the model, OpenCode's free ones do not answer. Your own providers and forebay's do.
+
+**OpenCode's desktop app is not fully covered.** It does not tell plugins whether you picked a model or the app took it.
+A prompt from it can therefore still go to a free model, except while one of forebay's models is chosen or forebay
+does not run.
+
+To rule OpenCode's own models out everywhere, add this to `opencode.json`. It also blocks a paid OpenCode account:
+
+```json
+"policies": [{ "action": "provider.use", "resource": "opencode", "effect": "deny" }]
+```
+
 ## What is in here
 
 - `standard.json` is the whole loader. It says where OpenCode keeps its files, holds the file for its plugin folder, and
