@@ -43,8 +43,8 @@ interface Case {
   pickedBefore?: boolean;
   /** Whether the user connected an account to the provider of OpenCode's own, or configured a key for it. */
   account?: "connected" | "configured";
-  /** The case follows the one before in another session, with what the user was told there. */
-  follows?: boolean;
+  /** How long OpenCode runs before the prompt comes. */
+  after?: number;
 }
 
 type Hook = (event: Record<string, unknown>) => unknown;
@@ -67,8 +67,6 @@ const SHAPES = {
   "app 2.6.6's command": () => ({ prompt: { text: TEXT } }),
   run: () => ({ prompt: { text: TEXT, files: [] } }),
 };
-/** Under which key the entry keeps what the user was told, which a case that follows no other starts without. */
-const TOLD_KEY = "told-while-down";
 const CLIENT = "@opencode/ai/providers/anthropic-compatible";
 
 /** What OpenCode keeps for the plugin beside its sessions, in a file so that the next run finds it. */
@@ -100,18 +98,23 @@ class Folder {
   readonly #hooks = new Set<{ name: string; run: Hook; providerID?: string }>();
   readonly #listeners = new Set<Listener>();
   #registry = new Map<string, Listed>();
-  #answers: { type: "assistant"; model: ModelRef }[] = [];
+  #answers: { type: "assistant"; model: ModelRef; error?: { message: string } }[] = [];
   #session: { id: string; model?: ModelRef } = { id: SESSION };
   /** OpenCode builds its whole model list anew for each transform registered or disposed, and runs those that stay. */
   readonly #modelTransforms = new Set<(editor: unknown) => void>();
   #configured: ModelRef | undefined;
   modelBuilds = 0;
+  /** What the request for the last session's title came to, which holds its first message. */
+  title = "";
   /** The model last used, and those OpenCode's agents name. */
   lastUsed: ModelRef | undefined;
   agents: { id: string; mode: string; model?: ModelRef }[] = [{ id: "build", mode: "primary" }];
   /** Whether the user connected an account to OpenCode's own provider, or configured a key of theirs for it. */
   account: Case["account"];
   sessionsFail = false;
+  /** Whether OpenCode never answers which sessions there are. */
+  sessionsHang = false;
+  #freeIsDenied = false;
   unload: Unload = async () => undefined;
 
   constructor(configuredProviders: string[]) {
@@ -162,6 +165,12 @@ class Folder {
     return { milliseconds: Date.now() - askedAt, provider: chosen.providerID, outcome: answer };
   }
 
+  /** Has OpenCode's own provider switched off, which its terminal may have listed a moment before. */
+  denyFree(): void {
+    this.#freeIsDenied = true;
+    this.#rebuilt();
+  }
+
   /** Begins a session that has no answer yet. */
   begun(): this {
     this.#answers = [];
@@ -173,17 +182,19 @@ class Folder {
     this.#session = { id: SESSION, ...(taken === undefined ? {} : { model: taken }) };
     for (const hook of this.#hooksOf("prompt")) await hook.run({ sessionID: SESSION, ...SHAPES[by](taken ?? FREE) });
     const model = this.#session.model ?? [this.configured, this.lastUsed].find((each) => each !== undefined && this.#lists(each)) ?? FREE;
-    this.#answers.push({ type: "assistant", model });
-    return { provider: model.providerID, outcome: this.#lists(model) ? await this.requested(model) : "not listed" };
+    const outcome = this.#lists(model) ? await this.requested(model) : "not listed";
+    this.title = this.#lists(model) ? await this.requested(model, "title") : "not listed";
+    this.#answers.push({ type: "assistant", model, ...(outcome === "sent" || outcome.startsWith("served") ? {} : { error: { message: outcome } }) });
+    return { provider: model.providerID, outcome };
   }
 
   /** Sends a request for `model`, as a turn OpenCode takes up by itself does, with no prompt before it. */
-  async requested(model: ModelRef): Promise<string> {
+  async requested(model: ModelRef, kind = "primary"): Promise<string> {
     const headers = { "content-type": "application/json", "x-api-key": "placeholder" };
     const body = JSON.stringify({ model: model.id, max_tokens: 1, messages: [{ role: "user", content: "hi" }] });
     const { baseURL } = this.#registry.get(model.providerID)!.provider.settings!;
     const request = new Request(`${baseURL}/messages`, { method: "POST", headers, body });
-    const event: Record<string, unknown> = { sessionID: SESSION, kind: "primary", model, request };
+    const event: Record<string, unknown> = { sessionID: SESSION, kind, model, request };
     for (const hook of [...this.#hooksOf("http.request", model.providerID), ...this.#hooksOf("http.request")]) await hook.run(event);
     if (event.response === undefined) return "sent";
     const said = (await (event.response as Response).json()) as { error?: { message: string }; content?: { text: string }[] };
@@ -217,6 +228,7 @@ class Folder {
       const models = [...(registry.get(id)?.models.values() ?? []), OWN];
       add({ info: { id, package: CLIENT, settings: { baseURL: `https://${id}.of-the-user.invalid/v1` } }, models });
     }
+    if (this.#isLoaded && this.#freeIsDenied) registry.delete(FREE.providerID);
     for (const transform of this.#laterTransforms) transform(editor);
     this.#registry = registry;
   }
@@ -263,6 +275,7 @@ class Folder {
         context: async () => this.#answers,
         list: async () => {
           if (this.sessionsFail) throw new Error("no sessions are told");
+          if (this.sessionsHang) await new Promise(() => {});
           const before = this.lastUsed === undefined ? [] : [{ id: "ses_before", model: this.lastUsed, time: { updated: 1 } }];
           return { data: [{ ...this.#session, time: { updated: 2 } }, ...before] };
         },
@@ -361,12 +374,12 @@ const scenarios: Record<string, () => Promise<object>> = {
   async cases() {
     const answers = [];
     const modelOf = (name?: Named): ModelRef | undefined => (name === undefined ? undefined : NAMED[name]);
-    for (const { by, takes, configured, lastUsed, picked = [], pickedBefore = false, account, follows = false } of JSON.parse(given!) as Case[]) {
-      if (!follows) store({ [TOLD_KEY]: undefined });
+    for (const { by, takes, configured, lastUsed, picked = [], pickedBefore = false, account, after = 0 } of JSON.parse(given!) as Case[]) {
       pick(picked, pickedBefore);
       const folder = Object.assign(await Folder.of(await loaded()), { configured: modelOf(configured), lastUsed: modelOf(lastUsed), account });
+      await pause(after);
       const { answer, milliseconds } = await timed(() => folder.askedBy(by, modelOf(takes)));
-      answers.push({ ...answer, milliseconds });
+      answers.push({ ...answer, title: folder.title, milliseconds });
       await folder.unload();
     }
     return { answers };
@@ -384,13 +397,36 @@ const scenarios: Record<string, () => Promise<object>> = {
     }
     return { wentTo, builds };
   },
-  /** One session's prompts whose model nobody chose, to a host that does not come: at first, at once after, and later. */
+  /** One session's prompts whose model nobody chose: at first, at once after, later, and once the user picked it. */
   async sentAgain() {
     const folder = await Folder.of(await loaded());
     const first = await folder.askedBy("terminal", FREE);
     const atOnce = await folder.askedBy("terminal", FREE);
-    await new Promise((resolve) => setTimeout(resolve, Number(given)));
-    return { outcomes: [first, atOnce, await folder.askedBy("terminal", FREE)].map(({ outcome }) => outcome) };
+    await pause(Number(given));
+    const later = await folder.askedBy("terminal", FREE);
+    pick(["free"], false);
+    return { outcomes: [first, atOnce, later, await folder.askedBy("terminal", FREE)].map(({ outcome }) => outcome) };
+  },
+  /** An empty Enter after a prompt that was moved: the terminal sets the free model again, and the next prompt comes. */
+  async enteredTwice() {
+    const folder = Object.assign(await Folder.of(await loaded()), { configured: OWN });
+    const first = await folder.askedBy("terminal", FREE);
+    await pause(Number(given));
+    return { wentTo: [first, await folder.askedBy("terminal", FREE)].map(({ provider }) => provider) };
+  },
+  /** A prompt to a free model the terminal took and one to the user's, in an OpenCode that `given` does to its sessions. */
+  async unjudged() {
+    const folder = Object.assign(await Folder.of(await loaded()), { [given!]: true });
+    const free = await folder.askedBy("app 2.6.6", FREE);
+    const { title } = folder;
+    const own = await folder.begun().askedBy("app 2.6.6", OWN);
+    return { free: { ...free, title }, own };
+  },
+  /** A free model the terminal listed before OpenCode's own provider was switched off. */
+  async denied() {
+    const folder = Object.assign(await Folder.of(await loaded()), { configured: OWN });
+    folder.denyFree();
+    return { ...(await folder.askedBy("terminal", FREE)) };
   },
   /** Two folders at once, then a reload of one, all unloaded, and a folder loaded while the host of another still stops. */
   async folders() {
