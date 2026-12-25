@@ -359,7 +359,7 @@ const HOST_WITHOUT_MODELS = `export async function startHost() {
 `;
 
 /** How a prompt to a free model that nobody chose is answered in the end. */
-const CHOOSE = "fix: choose a model with /models, name one with --model, or set `model` in opencode.json; sending the prompt again does not choose one";
+const CHOOSE = "fix: choose a model with /models, set `model` in opencode.json, or name one with `opencode run --model`; sending the prompt again does not choose one";
 
 /** What a case is, how the driver plays it, and what it comes to: who was asked and what that said, or the refusal. */
 type NamedCase = [string, object, string];
@@ -457,6 +457,9 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
     ["one the user configured a key for", { by: "app 2.6.6", takes: "free", account: "configured" }, "free, sent"],
     ...THEIRS_FROM_THE_APP,
     ["a free model the terminal took", { by: "terminal", takes: "free" }, "refused"],
+    ["one with a skill attached", { by: "terminal with a skill", takes: "free" }, "refused"],
+    ["one with a file and an agent", { by: "terminal with a file and an agent", takes: "free", configured: "own" }, "own, sent"],
+    ["the user's model with a file and an agent, ours being configured", { by: "terminal with a file and an agent", takes: "own", configured: "ours" }, "own, sent"],
     ["one, what the user picked before being offered no more", { by: "terminal", takes: "free", picked: ["unknown"], pickedBefore: true }, "refused"],
     ["one, the configured model being ours", { by: "terminal", takes: "free", configured: "ours" }, "forebay, served"],
     ["one, the configured model being the user's", { by: "terminal", takes: "free", configured: "own" }, "own, sent"],
@@ -503,6 +506,31 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
     } finally {
       restore();
     }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it.each([
+    ["the user's model", "own", "own", "sent"],
+    ["a model of ours", "ours", "forebay", SERVED],
+    ["nothing", "nothing", "free", "refused"],
+  ])("lets no refused session decide what a prompt without a model runs on, %s being used before it", async (_what, used, provider, outcome) => {
+    const { refused, run } = await loaded<{ refused: Asked; run: Asked }>(process.execPath, [], ["afterRefused", used]);
+    expect([comeTo(refused), run.provider]).toEqual(["refused", provider]);
+    expect(comeTo(run)).toBe(outcome === "refused" ? "refused" : comeTo({ provider, outcome }));
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("nor one that was refused before the server started", async () => {
+    expect(comeTo((await loaded<{ run: Asked }>(process.execPath, [], ["afterRefusedBefore"])).run)).toBe("refused");
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it.each(["own", "free"])("leaves the model of a user's command alone, %s, as a first prompt and after an answer", async (model) => {
+    const { wentTo } = await loaded<{ wentTo: string[][] }>(process.execPath, [], ["command", model]);
+    expect(wentTo).toEqual([[model, "sent"], [model, "sent"]]);
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("lets a free model take a turn no prompt began only where it answered before", async () => {
+    const { answered, never } = await loaded<{ answered: string; never: string }>(process.execPath, [], ["unasked"]);
+    expect(answered).toBe("sent");
+    expect(never).toMatch(/^OpenCode took free\/f by itself/);
   }, RUN_TIMEOUT_MILLISECONDS);
 
   it("names the model the user chose when it is offered no more", async () => {
