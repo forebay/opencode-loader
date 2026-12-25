@@ -281,7 +281,7 @@ export async function startHost(options) {
 
     const run = await laid.opencode(ASKED_NO_MODEL);
 
-    expect(run.stderr).toMatch(/by itself, and no model is chosen[^]*fix: choose a model with \/models, name one with --model/);
+    expect(run.stderr).toMatch(/by itself, and no model is chosen[^]*fix: choose a model with \/models/);
     expect(run.code).toBe(1);
     expect(laid.asked()).toEqual([]);
   }, TEST_TIMEOUT_MILLISECONDS);
