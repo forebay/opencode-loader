@@ -1,6 +1,6 @@
 {
   "name": "opencode-loader",
-  "version": "1.14.0",
+  "version": "1.14.1",
   "description": "Starts OpenCode through spisor, so it can use models of other AI providers.",
   "type": "module",
   "license": "MIT",
