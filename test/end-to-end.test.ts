@@ -267,16 +267,23 @@ export async function startHost(options) {
     return { ...laid, ...witnessIn(laid.home.opencodeConfig, [PROVIDER_ID, RENAMED]) };
   }
 
-  it.each([
-    ["the configured model under an id only the host knows", { model: RENAMED_MODEL }, SERVED],
-    ["no model at all", {}, "answered by the witness"],
-  ])("has a first prompt of a first start, sent before the host is up, go where it would go after, with %s", async (_what, configuration, answer) => {
-    const laid = await firstStart(slowStart, configuration, RENAMED);
+  it("has a first prompt of a first start, sent before the host is up, served with a configured model only the host knows", async () => {
+    const laid = await firstStart(slowStart, { model: RENAMED_MODEL }, RENAMED);
 
     const run = await laid.opencode(ASKED_NO_MODEL);
 
-    expect(`${run.stdout}${run.stderr}`).toContain(answer);
-    expect(laid.asked()).toHaveLength(answer === SERVED ? 0 : 1);
+    expect(`${run.stdout}${run.stderr}`).toContain(SERVED);
+    expect(laid.asked()).toEqual([]);
+  }, TEST_TIMEOUT_MILLISECONDS);
+
+  it("asks no vendor for a prompt that names no model while none is chosen, tells what to do, and ends with a failure", async () => {
+    const laid = await firstStart((original) => `export { startHost } from ${JSON.stringify(`./${original}`)};\n`);
+
+    const run = await laid.opencode(ASKED_NO_MODEL);
+
+    expect(run.stderr).toMatch(/by itself, and no model is chosen[^]*fix: choose a model with \/models/);
+    expect(run.code).toBe(1);
+    expect(laid.asked()).toEqual([]);
   }, TEST_TIMEOUT_MILLISECONDS);
 
   it("asks no vendor nobody chose while the host never comes, tells why, and leaves one that is named alone", async () => {
@@ -286,7 +293,7 @@ export async function startHost(options) {
     const askedAt = Date.now();
     const named = await laid.opencode(["run", "--title", "asked", "-m", "opencode/big-pickle", "say hi"]);
 
-    expect(refused.stderr).toMatch(/by itself while opencode-loader does not run[^]*did not start within 12 seconds/);
+    expect(refused.stderr).toMatch(/by itself, and no model is chosen[^]*did not start within 12 seconds/);
     expect(named.stderr).toContain("answered by the witness");
     expect(Date.now() - askedAt).toBeLessThan(12000);
     expect(laid.asked()).toEqual(["opencode"]);
@@ -334,16 +341,17 @@ export async function startHost(options) {
   });
 
   describe.runIf(IS_LINUX)("typed into its terminal, no model being chosen", () => {
-    it("is refused once while the host does not come, not in every new terminal", async () => {
-      const laid = await firstStart(() => HUNG);
+    it.each([
+      ["while the host does not come", () => HUNG],
+      ["while the host runs", (original: string) => `export { startHost } from ${JSON.stringify(`./${original}`)};\n`],
+    ])("is refused in every new terminal %s", async (_when, start) => {
+      const laid = await firstStart(start);
 
       const refused = await typedAtOnce(laid, [], (terminal) => laid.asked().length > 0 || terminal.written().includes("by itself"));
-      const askedAtFirst = laid.asked();
-      await typedAtOnce(laid, [], (terminal) => laid.asked().length > 0 || terminal.written().includes("by itself"));
+      const refusedAgain = await typedAtOnce(laid, [], (terminal) => laid.asked().length > 0 || terminal.written().includes("by itself"));
 
-      expect(refused).toContain("by itself");
-      expect(askedAtFirst).toEqual([]);
-      expect(laid.asked()).toEqual(["opencode"]);
+      for (const written of [refused, refusedAgain]) expect(written).toContain("by itself");
+      expect(laid.asked()).toEqual([]);
     }, TEST_TIMEOUT_MILLISECONDS);
 
     it("is not held while the user has opencode-proxy disabled", async () => {
