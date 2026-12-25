@@ -7,7 +7,7 @@ export const REPOSITORY = resolve(import.meta.dirname, "..");
 export const SIBLINGS = join(REPOSITORY, "siblings");
 export const LIBRARY = join(SIBLINGS, "library");
 export const FOREBAY_LIBRARY = join(SIBLINGS, "forebay-library");
-export const PROVIDER_STUB = join(SIBLINGS, "provider-stub");
+export const CONNECTOR_STUB = join(SIBLINGS, "provider-stub");
 
 /** @implNote The library sets its runtime output folder without a configuration's, so MSVC adds `Release` below it. */
 export const LIBRARY_BINARIES = IS_WINDOWS ? join(LIBRARY, "build", "bin", "Release") : join(LIBRARY, "build", "bin");

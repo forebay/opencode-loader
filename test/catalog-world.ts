@@ -8,7 +8,7 @@ import {
   FOREBAY_LIBRARY_BINARIES,
   LIBRARY_BUNDLES,
   LOADER_BUNDLE,
-  PROVIDER_STUB,
+  CONNECTOR_STUB,
   SIBLINGS,
   SPISOR_HOST,
   STAGE_BUNDLE,
@@ -55,10 +55,10 @@ async function stagedFrontDoor(stage: string): Promise<string> {
   return stagedPlugin(stage, FRONT_DOOR, manifest, await bundlePlugin(join(source, manifest.bundle.entry), join(stage, "bundled", FRONT_DOOR)));
 }
 
-/** provider-stub, a provider written in C, as its own build left it. */
+/** connector-stub, a connector written in C, as its own build left it. */
 function stagedProviderStub(stage: string): string {
-  const manifest = JSON.parse(readFileSync(join(PROVIDER_STUB, "plugin.json"), "utf8")) as { entry: string };
-  return stagedPlugin(stage, "provider-stub", manifest, join(PROVIDER_STUB, "build", "bin", manifest.entry));
+  const manifest = JSON.parse(readFileSync(join(CONNECTOR_STUB, "plugin.json"), "utf8")) as { entry: string };
+  return stagedPlugin(stage, "connector-stub", manifest, join(CONNECTOR_STUB, "build", "bin", manifest.entry));
 }
 
 /** Runs spisor-host with `parameters` in the world's environment, answering the whole run. */
@@ -75,7 +75,7 @@ export function checkedSpisorHost(world: World, parameters: string[]): string {
 
 /**
  * Builds a local catalog of the library's spisor-host, runtime, c-host and typescript-host bundles, forebay-library,
- * this loader's bundle, opencode-proxy, provider-stub and the test provider under `settings`, answering its index.
+ * this loader's bundle, opencode-proxy, connector-stub and the test provider under `settings`, answering its index.
  */
 export async function builtCatalog(world: World, settings: Record<string, unknown>): Promise<string> {
   const stage = join(world.base, "stage");

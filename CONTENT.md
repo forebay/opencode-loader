@@ -6,7 +6,7 @@ the provider that serves the model.
 
 - **spisor** installs and runs plugins for AI tools. Its program `spisor-host`, in
   [spisor/library](https://github.com/spisor/library), reads this loader, writes that file and makes `oc`.
-- **forebay** is the AI proxy built on it: a loader for each tool, a proxy for each tool, and the providers as plugins.
+- **forebay** is the AI proxy built on it: a loader for each tool, a proxy for each tool, and connectors, which reach the providers.
   [claude-code-loader](https://github.com/forebay/claude-code-loader) does for Claude Code what this one does for
   OpenCode.
 
