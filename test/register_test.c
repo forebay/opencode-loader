@@ -16,6 +16,7 @@
 #define OLD_VERSION "1.15.1"
 #define ENTRY ".config/opencode/plugins/spisor-opencode-loader.js"
 #define EARLIER_FILE ".config/opencode/plugin/plugin-updater.js"
+#define CANNOT_START "cannot start OpenCode yet"
 #define CLOSING "close every OpenCode window and run `opencode service stop`"
 
 static char *whole_text(const char *path) {
@@ -45,11 +46,11 @@ static char *manifest_members(void) {
     return members;
 }
 
-static void list_loader_program(install_base *base, const char *version) {
+static void list_loader_program(install_base *base, const char *version, const char *program_path) {
     char core[256];
     char *members = manifest_members();
     snprintf(core, sizeof core, "%s/%s", runtime_platform_key(), WEIVEL_CORE_NAME);
-    list_native_program(base, LOADER, version, "OpenCode", LOADER_PATH, members);
+    list_native_program(base, LOADER, version, "OpenCode", program_path, members);
     list_platform_copy(base, cJSON_GetObjectItemCaseSensitive(base->items, LOADER), LOADER, version, core,
                        WEIVEL_CORE_PATH);
     spisor_memory_release(members);
@@ -72,7 +73,7 @@ static void start_opencode_world(host_world *world, const char *label) {
                        "{\"entry\": \"program\", \"runtime\": \"native\"}");
     list_hinted_library(&world->base);
     list_plugin(&world->base, FRONT_DOOR, "1.0.0", "fixture-one");
-    list_loader_program(&world->base, NATIVE_VERSION);
+    list_loader_program(&world->base, NATIVE_VERSION, LOADER_PATH);
     write_catalog(&world->base);
 }
 
@@ -125,17 +126,40 @@ static int run_command(host_world *world, program *run, const char *word) {
     return run_starter(world, run, arguments);
 }
 
+/** Expects the word to end as refused and to say said, which nobody may take for a start of OpenCode. */
+static void expect_refused(host_world *world, const char *word, const char *said, const char *label) {
+    program run;
+    int code = run_command(world, &run, word);
+    if (code != 1 || strstr(run.err, said) == NULL || strstr(run.err, "fix: ") == NULL) {
+        fprintf(stderr, "%s: %s answered %d, expected 1 and \"%s\": %s\n", label, word, code, said, run.err);
+        check_failures++;
+    }
+    program_free(&run);
+}
+
+static void expect_no_start(host_world *world, const char *label) {
+    expect_refused(world, "open", CANNOT_START, label);
+}
+
 static void an_install_has_it_register_itself_and_write_its_entry(void) {
     host_world world;
-    program run;
     start_opencode_world(&world, "registers");
     put_opencode(&world);
     expect_install(&world, 0, NULL, "the first install");
     expect_registered(&world, NATIVE_VERSION, "after the install");
     expect_entry(&world, "after the install");
-    CHECK(run_command(&world, &run, "open") == 0);
-    check_text(run.err, "", "its command says nothing");
-    program_free(&run);
+    finish_world(&world);
+}
+
+static void its_command_and_its_keeper_say_that_they_cannot_run_yet(void) {
+    host_world world;
+    start_opencode_world(&world, "cannot");
+    expect_install(&world, 0, "OpenCode was not found", "without OpenCode");
+    expect_no_start(&world, "without OpenCode");
+    put_opencode(&world);
+    expect_install(&world, 0, NULL, "with OpenCode");
+    expect_no_start(&world, "with OpenCode");
+    expect_refused(&world, "session", "cannot run the providers beside OpenCode yet", "the keeper");
     finish_world(&world);
 }
 
@@ -181,30 +205,126 @@ static void list_loader_that_was_data(install_base *base) {
     spisor_memory_release(text);
 }
 
+/** What a user has in OpenCode's folder, which no install may touch. */
+static const char *const THEIRS[] = {".config/opencode/package.json", ".config/opencode/node_modules/x/index.js",
+                                     ".config/opencode/opencode.json", ".config/opencode/config/accounts.json",
+                                     ".config/opencode/plugins/mine.js"};
+#define THEIRS_COUNT (sizeof THEIRS / sizeof *THEIRS)
+
+static void write_their_files(const host_world *world) {
+    for (size_t index = 0; index < THEIRS_COUNT; index++) {
+        write_in(world->base.user, THEIRS[index], THEIRS[index]);
+    }
+}
+
+static void expect_their_files(const host_world *world, const char *label) {
+    for (size_t index = 0; index < THEIRS_COUNT; index++) {
+        char *text = text_in(world->base.user, THEIRS[index]);
+        check_text(text, THEIRS[index], label);
+        spisor_memory_release(text);
+    }
+    CHECK(!exists_in(world->base.user, ENTRY ".yours"));
+}
+
+static void expect_old_entry(const host_world *world, const char *label) {
+    char *text = text_in(world->base.user, ENTRY);
+    if (text == NULL || strstr(text, "const BOOTED_HOST = \"spisor-host\"") == NULL) {
+        fprintf(stderr, "%s: the entry is not the one of before\n", label);
+        check_failures++;
+    }
+    spisor_memory_release(text);
+}
+
+/** A world with files of the user's and the loader installed as data, whose catalog now lists the program at path. */
+static void start_world_over_data(host_world *world, const char *label, const char *program_path) {
+    program run;
+    start_opencode_world(world, label);
+    put_opencode(world);
+    write_their_files(world);
+    cJSON_DeleteItemFromObjectCaseSensitive(world->base.items, LOADER);
+    list_loader_that_was_data(&world->base);
+    write_catalog(&world->base);
+    char *index = index_path_of(&world->base);
+    const char *arguments[] = {"install", "--catalog", index, NULL};
+    CHECK(world_run(world, &run, arguments, NULL) == 0);
+    program_free(&run);
+    spisor_memory_release(index);
+    expect_registered(world, OLD_VERSION, label);
+    expect_old_entry(world, label);
+    cJSON_DeleteItemFromObjectCaseSensitive(world->base.items, LOADER);
+    list_loader_program(&world->base, NATIVE_VERSION, program_path);
+    write_catalog(&world->base);
+}
+
+static void expect_program_installed(const host_world *world, const char *label) {
+    expect_registered(world, NATIVE_VERSION, label);
+    expect_entry(world, label);
+    expect_their_files(world, label);
+}
+
 static void it_takes_the_place_of_the_loader_that_was_data(void) {
     host_world world;
-    start_opencode_world(&world, "over-data");
-    put_opencode(&world);
-    cJSON *program_item = cJSON_DetachItemFromObjectCaseSensitive(world.base.items, LOADER);
-    list_loader_that_was_data(&world.base);
-    write_catalog(&world.base);
-    char *index = index_path_of(&world.base);
-    const char *arguments[] = {"install", "--catalog", index, NULL};
-    program run;
-    CHECK(world_run(&world, &run, arguments, NULL) == 0);
-    program_free(&run);
-    char *old = text_in(world.base.user, ENTRY);
-    CHECK(old != NULL && strstr(old, "const BOOTED_HOST = \"spisor-host\"") != NULL);
-    cJSON_ReplaceItemInObjectCaseSensitive(world.base.items, LOADER, program_item);
-    write_catalog(&world.base);
+    start_world_over_data(&world, "over-data", LOADER_PATH);
     expect_install(&world, 0, NULL, "over the loader that was data");
-    expect_registered(&world, NATIVE_VERSION, "over the loader that was data");
-    expect_entry(&world, "over the loader that was data");
-    CHECK(!exists_in(world.base.user, ENTRY ".yours"));
-    CHECK(run_command(&world, &run, "open") == 0);
+    expect_program_installed(&world, "over the loader that was data");
+    finish_world(&world);
+}
+
+/** Where an install over the loader that was data breaks off, and what it leaves until something finishes it. */
+typedef struct broken_install {
+    const char *step;
+    int code;
+    const char *registered;
+    int has_new_entry;
+} broken_install;
+
+static void break_install(host_world *world, const broken_install *broken) {
+    world->stops_at = broken->step;
+    expect_install(world, broken->code, NULL, broken->step);
+    world->stops_at = NULL;
+    expect_registered(world, broken->registered, broken->step);
+    (broken->has_new_entry ? expect_entry : expect_old_entry)(world, broken->step);
+    expect_their_files(world, broken->step);
+}
+
+static void one_that_broke_off_over_the_loader_that_was_data_is_finished(void) {
+    static const broken_install BROKEN[] = {{"before the switch", 70, OLD_VERSION, 0},
+                                            {"after the switch", 70, OLD_VERSION, 0},
+                                            {"registered", 1, NATIVE_VERSION, 0},
+                                            {"settled", 1, NATIVE_VERSION, 1}};
+    for (size_t index = 0; index < sizeof BROKEN / sizeof *BROKEN; index++) {
+        for (int by_command = index == 0 ? 0 : 1; by_command >= 0; by_command--) {
+            char label[32];
+            host_world world;
+            snprintf(label, sizeof label, "broken-%d-%d", (int)index, by_command);
+            start_world_over_data(&world, label, STOPPED_LOADER_PATH);
+            break_install(&world, &BROKEN[index]);
+            if (by_command) {
+                expect_no_start(&world, BROKEN[index].step);
+                expect_program_installed(&world, BROKEN[index].step);
+            }
+            expect_install(&world, 0, NULL, BROKEN[index].step);
+            expect_program_installed(&world, BROKEN[index].step);
+            finish_world(&world);
+        }
+    }
+}
+
+/** The tool of the tests in TypeScript, given a folder whose name is not ASCII. */
+static void the_tool_writes_the_entry_below_any_name(void) {
+    host_world world;
+    program run;
+    start_opencode_world(&world, "tool");
+    char *home = runtime_joined(world.base.user, "m\xC3\xBCller");
+    const char *arguments[] = {home, world.base.cache, NULL};
+    world_start(&world, &run, ENTRY_FILE_PATH, arguments, NULL, 1);
+    CHECK(program_finish(&run, 60000) == 0);
+    char *file = runtime_joined(home, "plugins/spisor-opencode-loader.js");
+    check_text(run.out, file, "where the tool wrote");
+    CHECK(spisor_probe_file(file) == SPISOR_FILE_PRESENT);
     program_free(&run);
-    spisor_memory_release(old);
-    spisor_memory_release(index);
+    spisor_memory_release(file);
+    spisor_memory_release(home);
     finish_world(&world);
 }
 
@@ -221,7 +341,7 @@ static void an_install_is_refused_while_the_service_runs(void) {
     char *record = runtime_record_run(world.base.state, LOADER, versions, RUNTIME_DEFAULT_CHECK_MILLISECONDS, &removal,
                                       &out_of_memory);
     CHECK(record != NULL);
-    list_loader_program(&world.base, "2.1.0");
+    list_loader_program(&world.base, "2.1.0", LOADER_PATH);
     write_catalog(&world.base);
     expect_install(&world, 1, CLOSING, "while the service runs");
     expect_registered(&world, NATIVE_VERSION, "while the service runs");
@@ -246,8 +366,7 @@ static void what_an_install_did_not_come_to_is_done_by_its_command(void) {
     program_free(&run);
     world.stops_at = NULL;
     CHECK(!exists_in(world.base.user, ENTRY));
-    CHECK(run_command(&world, &run, "open") == 0);
-    program_free(&run);
+    expect_no_start(&world, "after an install that broke off");
     expect_registered(&world, NATIVE_VERSION, "by its command");
     expect_entry(&world, "by its command");
     spisor_memory_release(index);
@@ -276,9 +395,12 @@ typedef struct program_case {
 int main(int count, char **arguments) {
     static const program_case CASES[] = {
         CASE(an_install_has_it_register_itself_and_write_its_entry),
+        CASE(its_command_and_its_keeper_say_that_they_cannot_run_yet),
         CASE(a_missing_opencode_is_told_and_nothing_is_written),
         CASE(files_from_before_spisor_are_named_and_stay),
         CASE(it_takes_the_place_of_the_loader_that_was_data),
+        CASE(one_that_broke_off_over_the_loader_that_was_data_is_finished),
+        CASE(the_tool_writes_the_entry_below_any_name),
         CASE(an_install_is_refused_while_the_service_runs),
         CASE(what_an_install_did_not_come_to_is_done_by_its_command),
         CASE(a_word_it_does_not_know_is_refused),
