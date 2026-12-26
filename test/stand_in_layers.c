@@ -12,20 +12,21 @@
 #include "pause.h"
 #include "spisor/allocation.h"
 #include "spisor/file.h"
+#include "thread.h"
 
 /**
  * @file
  * Layers of no provider, for the test of the keeper. What they do stands in files of `<state>/stand-in`: how they open
- * in `opens`, `wait` or `refuse`; what serves in `serving`; and in `leaving` how many milliseconds they take to leave.
- * They write what was asked of them into `asked`.
+ * in `opens`, `wait`, `refuse` or, once a wait was asked for its end, `break`; what serves in `serving`; and in `leaving` how many milliseconds they take to leave.
+ * They write what was asked of them into `asked`, and warn once as they open and once from a thread of their own.
  */
 
 #define STEP_MILLISECONDS 20
 
 struct opencode_layers {
     char *folder;
-    opencode_stop_question asks_to_stop;
-    void *context;
+    opencode_listener listener;
+    runtime_thread watch;
 };
 
 static void note(const opencode_layers *layers, const char *text) {
@@ -51,7 +52,7 @@ static char *told(const opencode_layers *layers, const char *name) {
 static void leave(opencode_layers *layers) {
     char *leaving = told(layers, "leaving");
     int left = atoi(leaving);
-    while (left > 0 && !layers->asks_to_stop(layers->context, OPENCODE_LEAVING)) {
+    while (left > 0 && !layers->listener.asks_to_stop(layers->listener.context, OPENCODE_LEAVING)) {
         runtime_pause_milliseconds(STEP_MILLISECONDS);
         left -= STEP_MILLISECONDS;
     }
@@ -63,33 +64,42 @@ static void leave(opencode_layers *layers) {
 
 static void await_a_stop(const opencode_layers *layers) {
     note(layers, "opening");
-    while (!layers->asks_to_stop(layers->context, OPENCODE_OPENING)) {
+    while (!layers->listener.asks_to_stop(layers->listener.context, OPENCODE_OPENING)) {
         runtime_pause_milliseconds(STEP_MILLISECONDS);
     }
 }
 
-int opencode_open_layers(spisor_program *program, opencode_stop_question asks_to_stop, void *context,
-                         opencode_layers **layers, cJSON **refusal) {
+static void warn_from_the_watch(void *argument) {
+    const opencode_layers *layers = argument;
+    layers->listener.say(layers->listener.context, "a layer warns while it runs");
+}
+
+static opencode_opening leave_with(opencode_layers *layers, opencode_opening answer, cJSON **refusal) {
     static const char *const REFUSED = "the stand-in opens nothing";
+    *refusal = answer == OPENCODE_REFUSED ? cli_refusal(&REFUSED, 1, "ask it for less") : NULL;
+    leave(layers);
+    return answer;
+}
+
+opencode_opening opencode_open_layers(spisor_program *program, const opencode_listener *listener,
+                                      opencode_layers **layers, cJSON **refusal) {
     opencode_layers *made = spisor_memory_allocate_zeroed(1, sizeof *made);
     made->folder = path_in(spisor_program_state(program), "stand-in");
-    made->asks_to_stop = asks_to_stop;
-    made->context = context;
+    made->listener = *listener;
     char *opens = told(made, "opens");
-    int waits = opens[0] == 'w';
-    int refuses = opens[0] == 'r';
+    char how = opens[0];
     spisor_memory_release(opens);
-    if (waits) {
+    if (how == 'w' || how == 'b') {
         await_a_stop(made);
     }
-    if (waits || refuses) {
-        *refusal = cli_refusal(&REFUSED, 1, "ask it for less");
-        leave(made);
-        return 0;
+    if (how != 0) {
+        return leave_with(made, how == 'w' ? OPENCODE_STOPPED : OPENCODE_REFUSED, refusal);
     }
+    listener->say(listener->context, "a layer warns as it opens");
     note(made, "opened");
     *layers = made;
-    return 1;
+    return runtime_thread_start(&made->watch, warn_from_the_watch, made) ? OPENCODE_OPENED
+                                                                        : leave_with(made, OPENCODE_REFUSED, refusal);
 }
 
 void opencode_hold_layers_for(opencode_layers *layers, double process) {
@@ -106,5 +116,6 @@ cJSON *opencode_look_at_layers(opencode_layers *layers) {
 }
 
 void opencode_close_layers(opencode_layers *layers) {
+    runtime_thread_join(&layers->watch);
     leave(layers);
 }

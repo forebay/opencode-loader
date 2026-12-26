@@ -80,6 +80,11 @@ static int asks_to_stop(void *context, opencode_wait wait) {
     return cli_stop_code() != 0 || (wait == OPENCODE_OPENING && opencode_is_unneeded());
 }
 
+/** Says what a layer warns of on standard error, which OpenCode's entry passes on. */
+static void say(void *program, const char *text) {
+    spisor_program_say(program, text);
+}
+
 /** Whether now has a layer that known has not, or has in another run. */
 static int is_any_new(const cJSON *known, const cJSON *now) {
     const cJSON *layer;
@@ -120,6 +125,7 @@ static void hold(opencode_layers *layers, double application) {
 
 int opencode_keep(spisor_program *program, int count, char **arguments) {
     double application = process_named(count, arguments);
+    opencode_listener listener = {program, asks_to_stop, say};
     opencode_layers *layers = NULL;
     cJSON *refusal = NULL;
     cli_take_stops();
@@ -127,14 +133,10 @@ int opencode_keep(spisor_program *program, int count, char **arguments) {
     if (!opencode_await_ends(application)) {
         return cli_refuse(NULL);
     }
-    int is_open = opencode_open_layers(program, asks_to_stop, NULL, &layers, &refusal);
-    if (is_open) {
+    opencode_opening opening = opencode_open_layers(program, &listener, &layers, &refusal);
+    if (opening == OPENCODE_OPENED) {
         hold(layers, application);
         opencode_close_layers(layers);
     }
-    if (is_open || asks_to_stop(NULL, OPENCODE_OPENING)) {
-        cJSON_Delete(refusal);
-        return cli_stop_code();
-    }
-    return cli_refuse(refusal);
+    return opening == OPENCODE_REFUSED ? cli_refuse(refusal) : cli_stop_code();
 }
