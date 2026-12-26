@@ -155,12 +155,14 @@ static void expect_others(const char *home, spisor_file_presence expected, const
 static void write_own_files(const char *home) {
     write_at(home, "config/settings.json");
     write_at(home, "config/.settings.lock");
+    write_at(home, "config/stub-plugin.json");
+    write_at(home, "config/access/stub-plugin.json");
     write_at(home, "plugins/" LOADER_ENTRY_FILE);
 }
 
 static void only_what_is_not_the_loaders_own_counts(void) {
-    static const char *const OTHERS[] = {"opencode.jsonc",       "service.json",     "plugins/mine.js",
-                                         "config/accounts.json", "node_modules/x/x", "m\xC3\xBCller"};
+    static const char *const OTHERS[] = {"opencode.jsonc",   "service.json",     "plugins/mine.js",
+                                         "node_modules/x/x", "m\xC3\xBCller"};
     char *none = path_in(SCRATCH_PATH, "none");
     char *empty = path_in(SCRATCH_PATH, "empty");
     char *own = path_in(SCRATCH_PATH, "own");
@@ -179,7 +181,7 @@ static void only_what_is_not_the_loaders_own_counts(void) {
         spisor_memory_release(home);
     }
     char *file = path_in(SCRATCH_PATH, "file");
-    write_at(file, "config");
+    write_at(file, "plugins");
     expect_others(file, SPISOR_FILE_PRESENT, "a file where the loader has a folder");
     spisor_memory_release(file);
     spisor_memory_release(own);
