@@ -1,15 +1,25 @@
+#if !defined(_WIN32)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "home.h"
 
+#include <errno.h>
 #include <stdlib.h>
 
 #include "allocation_failure.h"
 #include "check.h"
+#include "desktop_app.h"
 #include "entry.h"
 #include "folder_path.h"
 #include "opencode.h"
 #include "others.h"
 #include "spisor/file.h"
 #include "spisor/json_allocation.h"
+
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
 
 #if defined(_WIN32)
 #define ROOT "C:\\"
@@ -189,12 +199,70 @@ static void only_what_is_not_the_loaders_own_counts(void) {
     spisor_memory_release(none);
 }
 
+static void expect_app(const char *program, int expected, const char *label) {
+    int out_of_memory = 0;
+    int is_app = opencode_is_desktop_app(program, &out_of_memory);
+    if (is_app != expected || out_of_memory) {
+        fprintf(stderr, "%s: answered %d, expected %d\n", label, is_app, expected);
+        check_failures++;
+    }
+}
+
+/** A program of its package, given as where it lies and a file of the same package, and whether it opens a window. */
+typedef struct package {
+    const char *program;
+    const char *beside;
+    int is_app;
+} package;
+
+static void the_desktop_app_is_known_by_what_lies_beside_it(void) {
+    static const package PACKAGES[] = {
+        {"usr/bin/opencode", "usr/share/opencode/apparmor-profile", 1},
+        {"usr/bin/opencode", "usr/share/opencode/opencode-cli", 1},
+        {"usr/bin/opencode-dev", "usr/share/opencode-dev/apparmor-profile", 1},
+        {"Programs/OpenCode/OpenCode.exe", "Programs/OpenCode/resources/app.asar", 1},
+        {"OpenCode.app/Contents/MacOS/OpenCode", "OpenCode.app/Contents/Resources/opencode-cli", 1},
+        {"usr/bin/opencode", "usr/share/opencode/completions", 0},
+        {"usr/bin/opencode", "usr/share/other/apparmor-profile", 0},
+        {"usr/tools/opencode", "usr/share/opencode/apparmor-profile", 0},
+        {"usr/share/opencode/opencode-cli", "usr/share/opencode/apparmor-profile", 0},
+        {"OpenCode.app/Contents/Resources/opencode-cli", "OpenCode.app/Contents/Resources/app.asar", 0},
+        {"Programs/OpenCode/resources/opencode-cli.exe", "Programs/OpenCode/resources/app.asar", 0},
+        {"node_modules/@opencode/cli/bin/opencode", "node_modules/@opencode/cli/package.json", 0},
+    };
+    for (size_t index = 0; index < sizeof PACKAGES / sizeof *PACKAGES; index++) {
+        char name[64];
+        snprintf(name, sizeof name, "package-%d", (int)index);
+        char *root = path_in(SCRATCH_PATH, name);
+        char *program = path_in(root, PACKAGES[index].program);
+        write_at(root, PACKAGES[index].program);
+        write_at(root, PACKAGES[index].beside);
+        expect_app(program, PACKAGES[index].is_app, PACKAGES[index].program);
+        spisor_memory_release(program);
+        spisor_memory_release(root);
+    }
+}
+
+#if !defined(_WIN32)
+static void a_link_to_the_desktop_app_is_known(void) {
+    char *root = path_in(SCRATCH_PATH, "package-0");
+    char *program = path_in(root, "usr/bin/opencode");
+    char *link = path_in(root, "opencode");
+    CHECK(symlink(program, link) == 0 || errno == EEXIST);
+    expect_app(link, 1, "a link to the desktop app");
+    spisor_memory_release(link);
+    spisor_memory_release(program);
+    spisor_memory_release(root);
+}
+#endif
+
 /** One call under a failing allocator: 1 when it answered, 0 when it said that memory ran out. */
 typedef int (*failing_call)(void);
 
 static cJSON *failing_environment;
 static char *failing_home;
 static char *failing_own;
+static char *failing_program;
 
 static int home_answers(void) {
     cJSON *refusal = NULL;
@@ -217,6 +285,13 @@ static int others_answer(void) {
     return opencode_find_others(failing_own) != SPISOR_FILE_OUT_OF_MEMORY;
 }
 
+static int app_answers(void) {
+    int out_of_memory = 0;
+    int is_app = opencode_is_desktop_app(failing_program, &out_of_memory);
+    CHECK(is_app || out_of_memory);
+    return !out_of_memory;
+}
+
 static int entry_answers(void) {
     opencode_entry entry;
     int is_made = opencode_make_entry(&entry, failing_home, SCRATCH_PATH);
@@ -226,7 +301,7 @@ static int entry_answers(void) {
 }
 
 static void fail_each_allocation(allocation_failure_mode mode) {
-    static const failing_call CALLS[] = {home_answers, earlier_answers, others_answer, entry_answers};
+    static const failing_call CALLS[] = {home_answers, earlier_answers, others_answer, app_answers, entry_answers};
     for (size_t index = 0; index < sizeof CALLS / sizeof *CALLS; index++) {
         uint64_t attempt = 1;
         for (int is_done = 0; !is_done && attempt < 5000; attempt++) {
@@ -246,7 +321,9 @@ static void memory_that_runs_out_is_told(void) {
     failing_environment = environment_of(NAMED);
     failing_home = path_in(SCRATCH_PATH, "earlier-all");
     failing_own = path_in(SCRATCH_PATH, "own");
+    failing_program = path_in(SCRATCH_PATH, "package-0/usr/bin/opencode");
     in_every_failure_mode(fail_each_allocation);
+    spisor_memory_release(failing_program);
     spisor_memory_release(failing_own);
     spisor_memory_release(failing_home);
     cJSON_Delete(failing_environment);
@@ -258,6 +335,10 @@ int main(void) {
     what_names_no_home_is_refused();
     each_earlier_file_is_named_and_stays();
     only_what_is_not_the_loaders_own_counts();
+    the_desktop_app_is_known_by_what_lies_beside_it();
+#if !defined(_WIN32)
+    a_link_to_the_desktop_app_is_known();
+#endif
     memory_that_runs_out_is_told();
     return check_summary("home_test");
 }

@@ -14,9 +14,9 @@
 extern const spisor_program_home_place OPENCODE_HOME_PLACES[OPENCODE_HOME_PLACE_COUNT];
 
 /**
- * Whether OpenCode is there: its command on the PATH of program, or in home something that is not this loader's own, as
- * its desktop app writes there, which may have no command. 1 with *is_there set; 0 with *refusal set, or with it NULL when
- * memory runs out.
+ * Whether OpenCode is there: its command line or its desktop app on the PATH of program, or in home something that is
+ * not this loader's own, as the desktop app writes there, which may be on no PATH. 1 with *is_there set; 0 with
+ * *refusal set, or with it NULL when memory runs out.
  */
 int opencode_look(spisor_program *program, const char *home, int *is_there, cJSON **refusal);
 
