@@ -17,8 +17,9 @@
 /**
  * @file
  * Layers of no provider, for the test of the keeper. What they do stands in files of `<state>/stand-in`: how they open
- * in `opens`, `wait`, `refuse` or, once a wait was asked for its end, `break`; what serves in `serving`; and in `leaving` how many milliseconds they take to leave.
- * They write what was asked of them into `asked`, and warn once as they open and once from a thread of their own.
+ * in `opens`, `wait`, `refuse` or, once a wait was asked for its end, `break`; what serves in `serving`; and in `leaving`
+ * how many milliseconds they take to leave. They write what was asked of them into `asked` and a byte for each look, as
+ * it begins, into `looks`, and warn once as they open and once from a thread of their own.
  */
 
 #define STEP_MILLISECONDS 20
@@ -29,14 +30,19 @@ struct opencode_layers {
     runtime_thread watch;
 };
 
-static void note(const opencode_layers *layers, const char *text) {
-    char *path = path_in(layers->folder, "asked");
+static void add_to(const opencode_layers *layers, const char *name, const char *text) {
+    char *path = path_in(layers->folder, name);
     FILE *file = fopen(path, "ab");
     if (file != NULL) {
-        fprintf(file, "%s\n", text);
+        fputs(text, file);
         fclose(file);
     }
     spisor_memory_release(path);
+}
+
+static void note(const opencode_layers *layers, const char *text) {
+    add_to(layers, "asked", text);
+    add_to(layers, "asked", "\n");
 }
 
 /** The text of the file, freed, empty when there is none. */
@@ -109,6 +115,7 @@ void opencode_hold_layers_for(opencode_layers *layers, double process) {
 }
 
 cJSON *opencode_look_at_layers(opencode_layers *layers) {
+    add_to(layers, "looks", ".");
     char *serving = told(layers, "serving");
     cJSON *runs = cJSON_Parse(serving);
     spisor_memory_release(serving);

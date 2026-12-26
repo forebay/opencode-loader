@@ -10,8 +10,6 @@
 #define WAITING_WORD "--wait"
 #define WAITING_MILLISECONDS 300000
 #define SAID_MILLISECONDS 60000
-/** Enough for a keeper to look after its layers twice. */
-#define LOOKED_MILLISECONDS 2500
 #define LEAVING_TEXT "1500"
 #define LEAVING_FOREVER "600000"
 #define INTERRUPTED_CODE 130
@@ -189,9 +187,29 @@ static void expect_said(const kept *keeper, const char *said, const char *label)
     }
 }
 
-/** Expects the keeper to say nothing beyond said while it looks after its layers. */
+static size_t looks_of(const kept *keeper) {
+    char *looks = text_in(keeper->world.base.state, "stand-in/looks");
+    size_t count = looks == NULL ? 0 : strlen(looks);
+    spisor_memory_release(looks);
+    return count;
+}
+
+/** Waits for a look that began after this was called and for what the keeper made of it, which the next look follows. */
+static void await_a_look(const kept *keeper, const char *label) {
+    size_t awaited = looks_of(keeper) + 2;
+    double since = runtime_now_milliseconds();
+    while (looks_of(keeper) < awaited && runtime_now_milliseconds() - since < SAID_MILLISECONDS) {
+        runtime_pause_milliseconds(20);
+    }
+    if (looks_of(keeper) < awaited) {
+        fprintf(stderr, "%s: the keeper looks no more\n", label);
+        check_failures++;
+    }
+}
+
+/** Expects the keeper to say nothing beyond said once it looked after its layers. */
 static void expect_only_said(const kept *keeper, const char *said, const char *label) {
-    runtime_pause_milliseconds(LOOKED_MILLISECONDS);
+    await_a_look(keeper, label);
     expect_said(keeper, said, label);
 }
 
