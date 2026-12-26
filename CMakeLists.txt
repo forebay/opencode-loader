@@ -1,0 +1,51 @@
+cmake_minimum_required(VERSION 3.19)
+project(opencode_loader C)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+
+set(opencode_loader_library ${CMAKE_CURRENT_SOURCE_DIR}/siblings/library)
+if(NOT EXISTS ${opencode_loader_library}/CMakeLists.txt)
+    message(FATAL_ERROR "siblings/library is missing: check out what repo.json pins")
+endif()
+include(${opencode_loader_library}/cmake/sanitizers.cmake)
+set(SPISOR_HOST_PROOF_KIT ON)
+add_subdirectory(${opencode_loader_library} ${PROJECT_BINARY_DIR}/siblings/library EXCLUDE_FROM_ALL)
+include(${opencode_loader_library}/cmake/allocation_check.cmake)
+include(${opencode_loader_library}/cmake/link_graph.cmake)
+spisor_refuse_plain_allocation(${CMAKE_CURRENT_SOURCE_DIR}/src)
+
+# The program holds the entry as text, so no install can lose the file it writes.
+set(entry_script ${CMAKE_CURRENT_SOURCE_DIR}/entry/spisor.js)
+set(generated ${CMAKE_CURRENT_BINARY_DIR}/generated)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${entry_script})
+file(READ ${entry_script} entry_script_bytes HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," entry_script_bytes "${entry_script_bytes}")
+file(CONFIGURE OUTPUT ${generated}/entry_script.c
+    CONTENT "#include \"entry_script.h\"\n\nconst char ENTRY_SCRIPT[] = {@entry_script_bytes@0x00};\n" @ONLY)
+
+add_library(opencode_loader_objects OBJECT src/entry.c src/home.c ${generated}/entry_script.c)
+target_include_directories(opencode_loader_objects PUBLIC src)
+target_link_libraries(opencode_loader_objects PUBLIC spisor_program)
+spisor_strict_warnings(opencode_loader_objects)
+
+add_executable(opencode-loader src/main.c src/register.c)
+target_link_libraries(opencode-loader PRIVATE opencode_loader_objects spisor_program spisor_allocator naula)
+spisor_strict_warnings(opencode-loader)
+
+set(opencode_loader_bundle ${PROJECT_BINARY_DIR}/bundles/opencode-loader)
+add_custom_target(opencode_loader_bundle ALL
+    COMMAND stage_bundle native-host ${opencode_loader_bundle} ${CMAKE_CURRENT_SOURCE_DIR}/host.json
+        $<TARGET_FILE:opencode-loader> $<TARGET_FILE:weivel_core_shared> $<TARGET_FILE:weivel_standard_shared>
+    VERBATIM)
+add_dependencies(opencode_loader_bundle stage_bundle opencode-loader weivel_core_shared weivel_standard_shared)
+
+if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+    enable_testing()
+    include(${opencode_loader_library}/cmake/test_timeouts.cmake)
+    spisor_refuse_unbounded_tests("${CMAKE_CURRENT_SOURCE_DIR}")
+    add_subdirectory(test)
+endif()
+
+spisor_refuse_test_only_links("${CMAKE_CURRENT_SOURCE_DIR}")

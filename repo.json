@@ -12,6 +12,7 @@
     "ai",
     "ai-proxy",
     "app-loader",
+    "c",
     "forebay",
     "llm",
     "loader",
@@ -64,16 +65,8 @@
       "at": [
         "github:1434914426"
       ],
-      "commit": "43b60a75d95257d1620356cbb5d7f6400908ed43",
-      "path": "siblings/library",
-      "nested": [
-        "core",
-        "standard",
-        "c",
-        "libffi",
-        "naula",
-        "download"
-      ]
+      "commit": "705da9e835a70347a4a46421fa0f7aa9b09a1113",
+      "path": "siblings/library"
     },
     {
       "id": "git:f13b30ab5b1c2d06813e323bc9b23ce011134d2e",
@@ -117,6 +110,54 @@
         "naula",
         "download"
       ]
+    },
+    {
+      "id": "git:48f4f179323bba14d0bbde60183da7c9d50acdbb",
+      "at": [
+        "github:1455223370"
+      ],
+      "commit": "2d3e5fcec08f7573f445bebafe6bad6c16122386",
+      "path": "siblings/core"
+    },
+    {
+      "id": "git:d343862b1b1c21340122e4cc3c30793431ffad22",
+      "at": [
+        "github:1456093642"
+      ],
+      "commit": "f10d05d1f3d23a64e7ffd4bdac29e472488054cb",
+      "path": "siblings/standard"
+    },
+    {
+      "id": "git:7a5a7e6514447b1319909a2f20ad10c43ffc3237",
+      "at": [
+        "github:1457141747"
+      ],
+      "commit": "7da040cf8f866d7783382e928a808dbf0d53c1e8",
+      "path": "siblings/c"
+    },
+    {
+      "id": "git:c6dddbd02bad9654ed58cdb0feb360934d105dec",
+      "at": [
+        "github:321154"
+      ],
+      "commit": "0051b11c99779f8aa9ea912919c8421dea3e7a24",
+      "path": "siblings/libffi"
+    },
+    {
+      "id": "git:f208cfe09b23274fafce2cb15d10451f1bb3b9f8",
+      "at": [
+        "github:1472199689"
+      ],
+      "commit": "e89a3034f307b3e517c0f19e4d620d8988d7a945",
+      "path": "siblings/naula"
+    },
+    {
+      "id": "git:afb130120c6e180eb1c4ab4d014ee5b52d711aca",
+      "at": [
+        "github:1485076390"
+      ],
+      "commit": "3f1459cf455cb00951c990581e1c5bac991c9d66",
+      "path": "siblings/download"
     }
   ]
 }
