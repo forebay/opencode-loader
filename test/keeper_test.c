@@ -229,8 +229,20 @@ static void it_says_ready_once_and_ends_with_its_input(void) {
     expect_only_said(&keeper, "ready\n", "while nothing changes");
     end_input(&keeper);
     expect_end(&keeper, 0, "ready\n", "by its input");
-    CHECK(keeper.run.err[0] == 0);
     expect_held(&keeper, "left in their time\n", "by its input");
+    finish_keeper(&keeper);
+}
+
+/** A layer warns from the thread that opens and from one that watches, and the entry reads both as errors. */
+static void what_a_layer_warns_of_goes_to_the_errors(void) {
+    kept keeper;
+    prepare_keeper(&keeper, "warned", KEEPING_LOADER_PATH);
+    start_keeper(&keeper);
+    expect_said(&keeper, "ready\n", "with layers that warn");
+    end_input(&keeper);
+    expect_end(&keeper, 0, "ready\n", "with layers that warn");
+    expect_contains(keeper.run.err, "a layer warns as it opens", "from the thread that opens");
+    expect_contains(keeper.run.err, "a layer warns while it runs", "from the thread that watches");
     finish_keeper(&keeper);
 }
 
@@ -241,15 +253,15 @@ static void it_says_what_serves_anew_and_what_serves_elsewhere(void) {
     start_keeper(&keeper);
     expect_said(&keeper, "ready\n", "with one that serves");
     expect_only_said(&keeper, "ready\n", "with the same one");
-    tell(&keeper, "serving", "{\"one\": 1, \"two\": 2}");
+    tell(&keeper, "serving", "{\"one\": 1, \"two\": 1}");
     expect_said(&keeper, "ready\nchanged\n", "a second one");
-    tell(&keeper, "serving", "{\"one\": 3, \"two\": 2}");
+    tell(&keeper, "serving", "{\"one\": 2, \"two\": 1}");
     expect_said(&keeper, "ready\nchanged\nchanged\n", "the first one elsewhere");
-    tell(&keeper, "serving", "{\"one\": 3}");
+    tell(&keeper, "serving", "{\"one\": 2}");
     expect_only_said(&keeper, "ready\nchanged\nchanged\n", "the second one gone");
     tell(&keeper, "serving", "");
     expect_only_said(&keeper, "ready\nchanged\nchanged\n", "while it cannot be told");
-    tell(&keeper, "serving", "{\"one\": 3, \"two\": 2}");
+    tell(&keeper, "serving", "{\"one\": 2, \"two\": 1}");
     expect_said(&keeper, "ready\nchanged\nchanged\nchanged\n", "the second one back");
     end_input(&keeper);
     expect_end(&keeper, 0, "ready\nchanged\nchanged\nchanged\n", "after the changes");
@@ -338,6 +350,19 @@ static void layers_that_do_not_open_are_refused(void) {
     finish_keeper(&keeper);
 }
 
+/** What went wrong is told although nobody needs the layers any more: only a stop is none. */
+static void layers_that_break_as_they_are_stopped_are_refused(void) {
+    kept keeper;
+    prepare_keeper(&keeper, "broken", KEEPING_LOADER_PATH);
+    tell(&keeper, "opens", "break");
+    start_keeper(&keeper);
+    await_opening(&keeper);
+    end_input(&keeper);
+    expect_end(&keeper, 1, "", "layers that break");
+    expect_contains(keeper.run.err, "the stand-in opens nothing", "layers that break");
+    finish_keeper(&keeper);
+}
+
 static void it_keeps_nothing_for_nobody(void) {
     kept keeper;
     prepare_keeper(&keeper, "nobody", KEEPING_LOADER_PATH);
@@ -399,6 +424,7 @@ typedef struct keeper_case {
 int main(int count, char **arguments) {
     static const keeper_case CASES[] = {
         CASE(it_says_ready_once_and_ends_with_its_input),
+        CASE(what_a_layer_warns_of_goes_to_the_errors),
         CASE(it_says_what_serves_anew_and_what_serves_elsewhere),
         CASE(it_ends_with_opencode),
         CASE(a_signal_ends_it_and_waits_for_no_layer),
@@ -406,6 +432,7 @@ int main(int count, char **arguments) {
         CASE(a_signal_ends_an_opening_and_a_leaving),
         CASE(a_signal_ends_a_leaving_its_input_began),
         CASE(layers_that_do_not_open_are_refused),
+        CASE(layers_that_break_as_they_are_stopped_are_refused),
         CASE(it_keeps_nothing_for_nobody),
         CASE(it_has_to_be_told_for_whom),
         CASE(the_loader_that_is_shipped_cannot_keep_yet),
