@@ -6,6 +6,8 @@
 #include "check.h"
 #include "entry.h"
 #include "folder_path.h"
+#include "opencode.h"
+#include "others.h"
 #include "spisor/file.h"
 #include "spisor/json_allocation.h"
 
@@ -56,12 +58,10 @@ static void the_home_is_the_first_that_is_named(void) {
                                                           {"OPENCODE_CONFIG_DIR", ROOT "own"},
                                                           {"HOME", USER}};
     static const variable XDG[MOST_VARIABLES] = {{"XDG_CONFIG_HOME", ROOT "xdg"}, {"HOME", USER}};
-    static const variable RELATIVE_XDG[MOST_VARIABLES] = {{"XDG_CONFIG_HOME", "xdg"}, {"HOME", USER}};
     static const variable USER_ALONE[MOST_VARIABLES] = {{"HOME", USER}};
     expect_home(ALL, ROOT "hub", ".", "the one for this loader");
     expect_home(BESIDE_EMPTY, ROOT "own", ".", "OpenCode's own");
     expect_home(XDG, ROOT "xdg", "opencode", "below an absolute XDG_CONFIG_HOME");
-    expect_home(RELATIVE_XDG, USER, ".config/opencode", "a relative XDG_CONFIG_HOME, which OpenCode passes over");
     expect_home(USER_ALONE, USER, ".config/opencode", "the user's");
 }
 
@@ -85,10 +85,12 @@ static void expect_refused(const variable *variables, const char *said, const ch
 static void what_names_no_home_is_refused(void) {
     static const variable HUB[MOST_VARIABLES] = {{"HUB_OPENCODE_DIR", "hub"}, {"HOME", USER}};
     static const variable OWN[MOST_VARIABLES] = {{"OPENCODE_CONFIG_DIR", "./own"}, {"HOME", USER}};
+    static const variable XDG[MOST_VARIABLES] = {{"XDG_CONFIG_HOME", "xdg"}, {"HOME", USER}};
     static const variable USER_RELATIVE[MOST_VARIABLES] = {{"HOME", "maria"}};
     static const variable NOTHING[MOST_VARIABLES] = {{"PATH", ROOT "bin"}};
     expect_refused(HUB, "HUB_OPENCODE_DIR", "a relative folder for this loader");
     expect_refused(OWN, "OPENCODE_CONFIG_DIR", "a relative folder of OpenCode's");
+    expect_refused(XDG, "XDG_CONFIG_HOME", "a relative XDG_CONFIG_HOME, below which OpenCode finds no plugin");
     expect_refused(USER_RELATIVE, "HOME", "a relative home of the user");
     expect_refused(NOTHING, USER_VARIABLE, "no home at all");
 }
@@ -142,11 +144,55 @@ static void each_earlier_file_is_named_and_stays(void) {
     spisor_memory_release(none);
 }
 
+static void expect_others(const char *home, spisor_file_presence expected, const char *label) {
+    spisor_file_presence found = opencode_find_others(home);
+    if (found != expected) {
+        fprintf(stderr, "%s: answered %d, expected %d\n", label, (int)found, (int)expected);
+        check_failures++;
+    }
+}
+
+static void write_own_files(const char *home) {
+    write_at(home, "config/settings.json");
+    write_at(home, "config/.settings.lock");
+    write_at(home, "plugins/" LOADER_ENTRY_FILE);
+}
+
+static void only_what_is_not_the_loaders_own_counts(void) {
+    static const char *const OTHERS[] = {"opencode.jsonc",       "service.json",     "plugins/mine.js",
+                                         "config/accounts.json", "node_modules/x/x", "m\xC3\xBCller"};
+    char *none = path_in(SCRATCH_PATH, "none");
+    char *empty = path_in(SCRATCH_PATH, "empty");
+    char *own = path_in(SCRATCH_PATH, "own");
+    CHECK(spisor_make_directories(empty) == SPISOR_OK);
+    write_own_files(own);
+    expect_others(none, SPISOR_FILE_MISSING, "no folder");
+    expect_others(empty, SPISOR_FILE_MISSING, "an empty folder");
+    expect_others(own, SPISOR_FILE_MISSING, "a folder with the loader's own files");
+    for (size_t index = 0; index < sizeof OTHERS / sizeof *OTHERS; index++) {
+        char name[64];
+        snprintf(name, sizeof name, "others-%d", (int)index);
+        char *home = path_in(SCRATCH_PATH, name);
+        write_own_files(home);
+        write_at(home, OTHERS[index]);
+        expect_others(home, SPISOR_FILE_PRESENT, OTHERS[index]);
+        spisor_memory_release(home);
+    }
+    char *file = path_in(SCRATCH_PATH, "file");
+    write_at(file, "config");
+    expect_others(file, SPISOR_FILE_PRESENT, "a file where the loader has a folder");
+    spisor_memory_release(file);
+    spisor_memory_release(own);
+    spisor_memory_release(empty);
+    spisor_memory_release(none);
+}
+
 /** One call under a failing allocator: 1 when it answered, 0 when it said that memory ran out. */
 typedef int (*failing_call)(void);
 
 static cJSON *failing_environment;
 static char *failing_home;
+static char *failing_own;
 
 static int home_answers(void) {
     cJSON *refusal = NULL;
@@ -165,6 +211,10 @@ static int earlier_answers(void) {
     return !out_of_memory;
 }
 
+static int others_answer(void) {
+    return opencode_find_others(failing_own) != SPISOR_FILE_OUT_OF_MEMORY;
+}
+
 static int entry_answers(void) {
     opencode_entry entry;
     int is_made = opencode_make_entry(&entry, failing_home, SCRATCH_PATH);
@@ -174,7 +224,7 @@ static int entry_answers(void) {
 }
 
 static void fail_each_allocation(allocation_failure_mode mode) {
-    static const failing_call CALLS[] = {home_answers, earlier_answers, entry_answers};
+    static const failing_call CALLS[] = {home_answers, earlier_answers, others_answer, entry_answers};
     for (size_t index = 0; index < sizeof CALLS / sizeof *CALLS; index++) {
         uint64_t attempt = 1;
         for (int is_done = 0; !is_done && attempt < 5000; attempt++) {
@@ -193,7 +243,9 @@ static void memory_that_runs_out_is_told(void) {
     static const variable NAMED[MOST_VARIABLES] = {{"HOME", USER}};
     failing_environment = environment_of(NAMED);
     failing_home = path_in(SCRATCH_PATH, "earlier-all");
+    failing_own = path_in(SCRATCH_PATH, "own");
     in_every_failure_mode(fail_each_allocation);
+    spisor_memory_release(failing_own);
     spisor_memory_release(failing_home);
     cJSON_Delete(failing_environment);
 }
@@ -203,6 +255,7 @@ int main(void) {
     the_home_is_the_first_that_is_named();
     what_names_no_home_is_refused();
     each_earlier_file_is_named_and_stays();
+    only_what_is_not_the_loaders_own_counts();
     memory_that_runs_out_is_told();
     return check_summary("home_test");
 }
