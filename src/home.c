@@ -1,15 +1,12 @@
 #include "home.h"
 
-#include "cli/refusal.h"
+#include "find_command.h"
 #include "folder_path.h"
 #include "opencode.h"
 #include "others.h"
-#include "runtime/detect.h"
 #include "spisor/allocation.h"
 #include "spisor/file.h"
 #include "src/text_builder.h"
-
-#define DETECT_REVISION 1
 
 const spisor_program_home_place OPENCODE_HOME_PLACES[OPENCODE_HOME_PLACE_COUNT] = {
     {LOADER_HOME_VARIABLE, NULL, 0},
@@ -26,33 +23,12 @@ static const char *const EARLIER_FILES[] = {
     EARLIER_FOLDER "claude-code-auth.js", EARLIER_FOLDER "custom-auth.js",    EARLIER_FOLDER "stub-auth.js",
     "frontdoor"};
 
-/** Whether OpenCode's command is on the PATH of program; answers as opencode_look does. */
-static int look_on_path(spisor_program *program, int *is_there, cJSON **refusal) {
-    const runtime_detect_definition *detect = spisor_program_service(program, "detect", DETECT_REVISION, refusal);
-    if (detect == NULL) {
-        return 0;
-    }
-    runtime_detect_on_path_argument argument = SPISOR_INIT(runtime_detect_on_path_argument);
-    runtime_detect_on_path_answer answer = SPISOR_INIT(runtime_detect_on_path_answer);
-    spisor_refusal why = SPISOR_INIT(spisor_refusal);
-    runtime_variable *variables =
-        spisor_program_variables(spisor_program_environment(program), &argument.environment_count);
-    argument.binary = OPENCODE_BINARY;
-    argument.environment = variables;
-    spisor_status status =
-        variables == NULL ? SPISOR_OUT_OF_MEMORY : detect->on_path(detect->context, &argument, &answer, &why);
-    *is_there = status == SPISOR_OK;
-    if (why.detail != NULL) {
-        *refusal = cli_refusal(&why.detail, 1, why.fix);
-    }
-    detect->release_answer(detect->context, &answer);
-    detect->release_refusal(detect->context, &why);
-    spisor_memory_release(variables);
-    return status == SPISOR_OK || status == SPISOR_NONE;
-}
-
 int opencode_look(spisor_program *program, const char *home, int *is_there, cJSON **refusal) {
-    if (!look_on_path(program, is_there, refusal)) {
+    opencode_command found;
+    int is_searched = opencode_find_command(program, &found, refusal);
+    *is_there = found.path != NULL || found.desktop_app != NULL;
+    opencode_free_command(&found);
+    if (!is_searched) {
         return 0;
     }
     spisor_file_presence others = *is_there ? SPISOR_FILE_PRESENT : opencode_find_others(home);
