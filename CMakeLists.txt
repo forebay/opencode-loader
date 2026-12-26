@@ -35,7 +35,8 @@ target_link_libraries(opencode-loader PRIVATE opencode_loader_objects spisor_pro
 spisor_strict_warnings(opencode-loader)
 
 set(opencode_loader_bundle ${PROJECT_BINARY_DIR}/bundles/opencode-loader)
-add_custom_target(opencode_loader_bundle ALL
+# Not built by default, so that no catalog takes it before the program can start OpenCode.
+add_custom_target(opencode_loader_bundle
     COMMAND stage_bundle native-host ${opencode_loader_bundle} ${CMAKE_CURRENT_SOURCE_DIR}/host.json
         $<TARGET_FILE:opencode-loader> $<TARGET_FILE:weivel_core_shared> $<TARGET_FILE:weivel_standard_shared>
     VERBATIM)
