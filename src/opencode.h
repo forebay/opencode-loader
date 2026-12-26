@@ -1,7 +1,10 @@
 #ifndef OPENCODE_H
 #define OPENCODE_H
 
-/** @file The names OpenCode gives its command, its folders and its variables, and those this loader puts beside them. */
+/**
+ * @file
+ * The names OpenCode gives its command, its folders and its variables, and those this loader puts beside them.
+ */
 
 #define OPENCODE_BINARY "opencode"
 #define OPENCODE_CONFIG_VARIABLE "OPENCODE_CONFIG_DIR"
