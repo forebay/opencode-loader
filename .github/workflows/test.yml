@@ -12,9 +12,9 @@ jobs:
       toolchains: node cmake
       runners: '["ubuntu-latest","windows-latest","macos-latest","macos-15-intel"]'
       cmake_version: '4.4.4'
-      cmake_configure: ''
-      cmake_build: ''
-      cmake_test: ''
+      cmake_configure: '-S . -B build -DCMAKE_BUILD_TYPE=Release'
+      cmake_build: '--build build --config Release'
+      cmake_test: 'ctest --test-dir build --output-on-failure -C Release'
       node_install: npm ci
       node_build: ''
       node_test: npm test
