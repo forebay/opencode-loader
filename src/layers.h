@@ -6,7 +6,8 @@
 
 /**
  * @file
- * The layers of OpenCode's session: the providers that run in processes beside it. One thread opens, asks and closes.
+ * The layers of OpenCode's session: the providers that run in processes beside it. One thread opens, looks and closes,
+ * and a process has one session at a time: a second one is refused.
  */
 
 /** Layers that are open, held by this process until they are closed. */
@@ -15,27 +16,39 @@ typedef struct opencode_layers opencode_layers;
 /** What a wait that could be ended is for: layers that open, or ones that leave. */
 typedef enum opencode_wait { OPENCODE_OPENING, OPENCODE_LEAVING } opencode_wait;
 
-/** Whether such a wait is to end now. It is asked from any thread, at least every 100 ms, and only reads. */
-typedef int (*opencode_stop_question)(void *context, opencode_wait wait);
+/** How an opening ended: a stop is one that asks_to_stop asked for, and no refusal. */
+typedef enum opencode_opening { OPENCODE_OPENED, OPENCODE_STOPPED, OPENCODE_REFUSED } opencode_opening;
 
 /**
- * Forms the session or joins it: 1 with *layers, closed with opencode_close_layers. 0 when it could not or a wait was
- * ended, what had formed then being gone, with *refusal set or NULL when memory ran out. context stays the caller's
- * until the layers are closed.
+ * What the layers ask and tell, with the context given back, both from any thread until they are closed. asks_to_stop
+ * says whether such a wait is to end now; it is asked at least every 100 ms and only reads. say gets each line a layer
+ * warns with.
  */
-int opencode_open_layers(spisor_program *program, opencode_stop_question asks_to_stop, void *context,
-                         opencode_layers **layers, cJSON **refusal);
+typedef struct opencode_listener {
+    void *context;
+    int (*asks_to_stop)(void *context, opencode_wait wait);
+    void (*say)(void *context, const char *text);
+} opencode_listener;
+
+/**
+ * Forms the session or joins it. OPENED sets *layers, closed with opencode_close_layers; REFUSED sets *refusal, NULL when
+ * memory ran out. After any other answer than OPENED this process holds no layer: one that somebody else holds stays, and
+ * one that still saves something ends in its own time. listener is copied.
+ */
+opencode_opening opencode_open_layers(spisor_program *program, const opencode_listener *listener,
+                                      opencode_layers **layers, cJSON **refusal);
 
 /** Has the layers stay for as long as process runs too, however this one ends. */
 void opencode_hold_layers_for(opencode_layers *layers, double process);
 
 /**
- * {<language>: <run>} of every layer that serves now, freed by the caller: the number is another one after each start
- * of the layer and at each other address. NULL when it cannot be told.
+ * {<language>: <run>} of every layer that serves now, freed by the caller; NULL when it cannot be told. The number is
+ * raised when the layer was started anew or has another address since the last look, and says nothing outside of these
+ * layers.
  */
 cJSON *opencode_look_at_layers(opencode_layers *layers);
 
-/** Lets the layers go and waits for the ones that leave. */
+/** Lets the layers go and waits for the ones that leave, unless asks_to_stop ends that wait. */
 void opencode_close_layers(opencode_layers *layers);
 
 #endif
