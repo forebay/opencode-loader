@@ -266,7 +266,7 @@ const keeper = (sign: string, readyAfter = 0): string => `import { appendFileSyn
 const sign = ${JSON.stringify(sign)};
 const took = (path) => existsSync(path) && (rmSync(path), true);
 const end = (how) => (appendFileSync(sign + ".log", how + "\\n"), process.exit(0));
-appendFileSync(sign + ".log", "started " + process.argv.slice(2, 5).join(" ") + "\\n");
+appendFileSync(sign + ".log", "started " + process.argv.slice(2, 4).join(" ") + "\\n");
 process.stdin.on("end", () => end("closed")).resume();
 setTimeout(() => console.log("ready"), ${readyAfter});
 setInterval(() => {
@@ -799,7 +799,7 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
 
     it("starts another keeper for one that ended by itself, and closes it with the last folder", async () => {
       expect(await played("kept")).toMatchObject({ first: "host 1", after: "host 2" });
-      const started = "started session opencode-loader --for";
+      const started = "started session --for";
       expect(readFileSync(`${sign()}.log`, "utf8").trim().split("\n")).toEqual([started, "ended", started, "closed"]);
     }, RUN_TIMEOUT_MILLISECONDS);
   });
