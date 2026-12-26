@@ -17,6 +17,7 @@
 #include <errno.h>
 #endif
 
+/** Where the settings of this loader and of every plugin lie; OpenCode 2.5.1 and 2.6.7 have no folder of that name. */
 #define SETTINGS_FOLDER "config"
 #define MOST_OWN_NAMES 2
 
@@ -28,7 +29,6 @@ typedef struct own_part {
 
 static const own_part OWN_PARTS[] = {
     {".", {SETTINGS_FOLDER, OPENCODE_PLUGIN_FOLDER}},
-    {SETTINGS_FOLDER, {"settings.json", ".settings.lock"}},
     {OPENCODE_PLUGIN_FOLDER, {LOADER_ENTRY_FILE, NULL}},
 };
 

@@ -344,6 +344,8 @@ static void its_own_files_are_not_taken_for_opencode(void) {
     expect_install(&world, 0, NULL, "with OpenCode");
     write_in(world.base.user, ".config/opencode/config/settings.json", "{}");
     write_in(world.base.user, ".config/opencode/config/.settings.lock", "");
+    write_in(world.base.user, ".config/opencode/config/stub-plugin.json", "{}");
+    write_in(world.base.user, ".config/opencode/config/access/stub-plugin.json", "{}");
     remove_loader(&world, "with OpenCode");
     remove_opencode(&world);
     expect_install(&world, 0, "OpenCode was not found", "without OpenCode");
