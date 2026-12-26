@@ -30,7 +30,9 @@ target_include_directories(opencode_loader_objects PUBLIC src)
 target_link_libraries(opencode_loader_objects PUBLIC spisor_program)
 spisor_strict_warnings(opencode_loader_objects)
 
-add_executable(opencode-loader src/main.c src/register.c)
+set(loader_program_sources main.c register.c keeper.c need.c)
+list(TRANSFORM loader_program_sources PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/src/)
+add_executable(opencode-loader ${loader_program_sources} src/layers.c)
 target_link_libraries(opencode-loader PRIVATE opencode_loader_objects spisor_allocator)
 spisor_strict_warnings(opencode-loader)
 
