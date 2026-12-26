@@ -31,9 +31,9 @@ typedef struct opencode_listener {
 } opencode_listener;
 
 /**
- * Forms the session or joins it. OPENED sets *layers, closed with opencode_close_layers; REFUSED sets *refusal, NULL when
- * memory ran out. After any other answer than OPENED this process holds no layer: one that somebody else holds stays, and
- * one that still saves something ends in its own time. listener is copied.
+ * Forms the session or joins it. OPENED sets *layers, closed with opencode_close_layers; REFUSED sets *refusal, NULL
+ * when memory ran out. After any other answer than OPENED this process holds no layer: one that somebody else holds
+ * stays, and one that still saves something ends in its own time. listener is copied.
  */
 opencode_opening opencode_open_layers(spisor_program *program, const opencode_listener *listener,
                                       opencode_layers **layers, cJSON **refusal);
