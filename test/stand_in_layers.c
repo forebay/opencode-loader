@@ -16,10 +16,10 @@
 
 /**
  * @file
- * Layers of no provider, for the test of the keeper. What they do stands in files of `<state>/stand-in`: how they open
- * in `opens`, `wait`, `refuse` or, once a wait was asked for its end, `break`; what serves in `serving`; and in `leaving`
- * how many milliseconds they take to leave. They write what was asked of them into `asked` and a byte for each look, as
- * it begins, into `looks`, and warn once as they open and once from a thread of their own.
+ * Layers of no provider, for the test of the keeper. What they do stands in files of `<state>/stand-in`: how they
+ * open in `opens`, `wait`, `refuse` or, once a wait was asked for its end, `break`; what serves in `serving`; and in
+ * `leaving` how many milliseconds they take to leave. They write what was asked of them into `asked` and a byte for
+ * each look, as it begins, into `looks`, and warn once as they open and once from a thread of their own.
  */
 
 #define STEP_MILLISECONDS 20
