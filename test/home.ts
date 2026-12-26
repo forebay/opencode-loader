@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -5,21 +6,19 @@ import { bundlePlugin } from "@weivel/typescript/bundle";
 import type { BoundDefinition } from "@weivel/typescript/host";
 import { describedLibrary } from "@weivel/typescript/testing";
 import {
+  ENTRY_FILE,
   FOREBAY_LIBRARY,
   FOREBAY_LIBRARY_BINARIES,
   LIBRARY_BUNDLES,
   LOADER_BUNDLE,
-  REPOSITORY,
   RUNTIME_TESTING,
   SIBLINGS,
   sharedLibraryName,
 } from "../scripts/library-build.ts";
 
 export const LOADER = "opencode-loader";
-export const LANGUAGE = "typescript";
 export const FRONT_DOOR = "opencode-proxy";
 
-const STANDARD = JSON.parse(readFileSync(join(REPOSITORY, "standard.json"), "utf8")) as { application: Record<string, unknown> };
 const APPLICATION_LAYER = 1;
 
 /** Where the front door sends what no provider serves, on this machine and closed, so that no test reaches a vendor. */
@@ -124,14 +123,9 @@ async function laidOut(base: string, stage: string, plugins: readonly Install[])
   );
 }
 
-/** Writes the entry standard.json declares through runtime's install.entry, the call an install makes. */
-function writtenEntry(places: Record<string, string>, opencodeConfig: string): Promise<void> {
-  return withRuntime(async (described) => {
-    const answer = (await described.get("install")!.entry!({
-      argument: { state: places.SPISOR_STATE, cache: places.SPISOR_CACHE, loader: LOADER, home: opencodeConfig, application: STANDARD.application, language: LANGUAGE },
-    })) as { written: number };
-    if (answer.written !== 1) throw new Error(`install.entry wrote no entry: ${JSON.stringify(answer)}`);
-  });
+/** Writes the entry as the program registers it, and answers where. */
+function writtenEntry(places: Record<string, string>, opencodeConfig: string): string {
+  return execFileSync(ENTRY_FILE, [opencodeConfig, places.SPISOR_CACHE!], { encoding: "utf8" });
 }
 
 /**
@@ -149,8 +143,7 @@ export async function homeWithEntry(plugins: (stage: string) => Promise<Install[
     mkdirSync(stage);
     const laid = await laidOut(home, stage, await plugins(stage));
     const places = Object.fromEntries(laid.variables.map((variable) => [variable.name, variable.value]));
-    await writtenEntry(places, laid.home);
-    const entry = join(laid.home, "plugins", `spisor-${LOADER}.js`);
+    const entry = writtenEntry(places, laid.home);
     return { base, places, opencodeConfig: laid.home, entry, frontDoorSettings: laid.installs[0]!.settings_file, remove };
   } catch (error) {
     remove();
@@ -175,12 +168,12 @@ export function shortenedBound(home: Home, name: Bound, milliseconds: number): v
   writeFileSync(home.entry, shortened);
 }
 
-/** Has the written entry run `script` with this Node in the place of spisor-host's session, until the answer is called. */
+/** Has the written entry run `script` with this Node in the place of the loader's session, until the answer is called. */
 export function replacedKeeper(home: Home, script: string): () => void {
   const path = join(home.base, "keeper.mjs");
   const text = readFileSync(home.entry, "utf8");
   writeFileSync(path, script);
-  const written = text.replace(/^const BOOT = .*$/m, `const BOOT = ${JSON.stringify(process.execPath)};`).replace(/^const BOOTED_HOST = .*$/m, `const BOOTED_HOST = ${JSON.stringify(path)};`);
+  const written = text.replace(/^const BOOT = .*$/m, `const BOOT = ${JSON.stringify(process.execPath)};`).replace("spawn(BOOT, [LOADER_ID,", `spawn(BOOT, [${JSON.stringify(path)},`);
   if (written === text) throw new Error(`${home.entry} names no program that keeps the session`);
   writeFileSync(home.entry, written);
   return () => writeFileSync(home.entry, text);

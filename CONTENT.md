@@ -41,10 +41,19 @@ To rule OpenCode's own models out everywhere, add this to `opencode.json`. It al
 
 ## What is in here
 
-- `standard.json` is the whole loader. It says where OpenCode keeps its files, holds the file for its plugin folder, and
-  says that it needs `opencode-proxy`.
+The loader is on its way from a file that `spisor-host` reads to a program of its own, in C. Both are here until the
+program can do all of it, and what gets installed is still the file.
+
+- `standard.json` is the loader as it gets installed. It says where OpenCode keeps its files, holds the file for its
+  plugin folder, and says that it needs `opencode-proxy`.
+- `src/` holds the program, built on the frame that [spisor/library](https://github.com/spisor/library) has for such
+  programs, and `host.json` describes it. An install starts it with `register`. It then finds OpenCode's folder and puts
+  its file there. It cannot start OpenCode yet, and it cannot run the providers that live beside it.
+- `entry/spisor.js` is that file. What it has to know of the install, the program writes before it as the constant
+  `GIVEN`.
 - `scripts/` builds what the tests run and packs `standard.json` into the bundle that gets installed.
-- `src/` and `test/` hold the tests. They install the loader into a temporary home and run it in the real OpenCode.
+- `test/` holds the tests. The ones in C install the program into a temporary home. The ones in TypeScript run the file
+  under Node, Bun and the real OpenCode.
 
 ## Build and test
 
@@ -57,6 +66,14 @@ npm ci --prefix siblings/typescript
 npm run build --prefix siblings/typescript
 npm ci
 npm test
+```
+
+`npm test` builds the program too. Its own tests run with:
+
+```
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+ctest --test-dir build --output-on-failure -C Release
 ```
 
 On Windows the test that installs `oc` runs only on GitHub's machines, since it changes the `PATH` of the user.
