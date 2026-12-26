@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { FOREBAY_LIBRARY, LIBRARY, LIBRARY_BINARIES, CONNECTOR_STUB, REPOSITORY, RUNTIME_TESTING, SIBLINGS, sharedLibraryName } from "./library-build.ts";
+import { BUILD, FOREBAY_LIBRARY, LIBRARY, LIBRARY_BINARIES, CONNECTOR_STUB, REPOSITORY, RUNTIME_TESTING, SIBLINGS, sharedLibraryName } from "./library-build.ts";
 
-/** The library's targets the tests run: the host, the stager, the spisor-host, runtime and typescript-host bundles, and runtime-testing. */
-const LIBRARY_TARGETS = ["spisor_host", "stage_bundle", "spisor_host_bundles", "typescript_host_bundle", "runtime_testing"];
+/** What the tests run: the library's host, stager, bundles and runtime-testing, and the program that writes the entry. */
+const OWN_TARGETS = ["spisor_host", "stage_bundle", "spisor_host_bundles", "typescript_host_bundle", "runtime_testing", "entry_file"];
 
 function cmake(cmakeArguments: readonly string[]): void {
   execFileSync("cmake", cmakeArguments, { stdio: "inherit" });
@@ -15,13 +15,12 @@ function requireCheckout(source: string): void {
 }
 
 /**
- * Builds `targets` of the checkout at `source` in Release under its `build` folder.
+ * Builds `targets` of the checkout at `source` in Release in the folder `build`.
  *
  * @implNote typescript-host is bundled from the loader's own weivel/typescript checkout, the commit the library pins.
  */
-function built(source: string, targets: readonly string[], configure: readonly string[] = []): void {
+function built(source: string, build: string, targets: readonly string[], configure: readonly string[] = []): void {
   requireCheckout(source);
-  const build = join(source, "build");
   cmake(["-S", source, "-B", build, "-DCMAKE_BUILD_TYPE=Release", ...configure]);
   cmake(["--build", build, "--config", "Release", "--target", ...targets]);
 }
@@ -42,7 +41,7 @@ function requireOneCommitOfEach(): void {
 }
 
 requireOneCommitOfEach();
-built(LIBRARY, LIBRARY_TARGETS, [`-DSPISOR_WEIVEL_TYPESCRIPT_DIR=${join(SIBLINGS, "typescript")}`]);
-built(FOREBAY_LIBRARY, ["forebay_library"]);
-built(CONNECTOR_STUB, ["connector_stub"]);
+built(REPOSITORY, BUILD, OWN_TARGETS, [`-DSPISOR_WEIVEL_TYPESCRIPT_DIR=${join(SIBLINGS, "typescript")}`]);
+built(FOREBAY_LIBRARY, join(FOREBAY_LIBRARY, "build"), ["forebay_library"]);
+built(CONNECTOR_STUB, join(CONNECTOR_STUB, "build"), ["connector_stub"]);
 placedRuntimeTesting();
