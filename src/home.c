@@ -3,6 +3,7 @@
 #include "cli/refusal.h"
 #include "folder_path.h"
 #include "opencode.h"
+#include "others.h"
 #include "runtime/detect.h"
 #include "spisor/allocation.h"
 #include "spisor/file.h"
@@ -13,7 +14,7 @@
 const spisor_program_home_place OPENCODE_HOME_PLACES[OPENCODE_HOME_PLACE_COUNT] = {
     {LOADER_HOME_VARIABLE, NULL, 0},
     {OPENCODE_CONFIG_VARIABLE, NULL, 0},
-    {"XDG_CONFIG_HOME", OPENCODE_CONFIG_NAME, 1},
+    {"XDG_CONFIG_HOME", OPENCODE_CONFIG_NAME, 0},
     {NULL, ".config/" OPENCODE_CONFIG_NAME, 0},
 };
 
@@ -54,9 +55,9 @@ int opencode_look(spisor_program *program, const char *home, int *is_there, cJSO
     if (!look_on_path(program, is_there, refusal)) {
         return 0;
     }
-    spisor_file_presence folder = *is_there ? SPISOR_FILE_PRESENT : spisor_probe_file(home);
-    *is_there = folder == SPISOR_FILE_PRESENT;
-    return folder != SPISOR_FILE_OUT_OF_MEMORY;
+    spisor_file_presence others = *is_there ? SPISOR_FILE_PRESENT : opencode_find_others(home);
+    *is_there = others == SPISOR_FILE_PRESENT;
+    return others != SPISOR_FILE_OUT_OF_MEMORY;
 }
 
 /** Adds path to *list, a text freed or NULL for none yet; 0 when memory runs out. */

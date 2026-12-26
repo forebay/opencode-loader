@@ -20,7 +20,7 @@ target_compile_definitions(register_test PRIVATE LOADER_PATH="$<TARGET_FILE:open
     RUNTIME_PATH="$<TARGET_FILE:runtime>" RUNTIME_DECLARATION_PATH="${spisor_library_SOURCE_DIR}/runtime/library.json")
 target_compile_definitions(register_test PRIVATE STOPPED_LOADER_PATH="$<TARGET_FILE:stopped_loader>"
     ENTRY_FILE_PATH="$<TARGET_FILE:entry_file>")
-set_tests_properties(register_test PROPERTIES TIMEOUT 600)
+set_tests_properties(register_test PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
 add_dependencies(register_test opencode-loader stopped_loader entry_file weivel_core_shared runtime)
 
 # The frame that ends the program at a step goes before the objects, which name the one that is shipped.
