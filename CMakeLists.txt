@@ -25,7 +25,7 @@ string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," entry_script_bytes "${entry_s
 file(CONFIGURE OUTPUT ${generated}/entry_script.c
     CONTENT "#include \"entry_script.h\"\n\nconst char ENTRY_SCRIPT[] = {@entry_script_bytes@0x00};\n" @ONLY)
 
-add_library(opencode_loader_objects OBJECT src/entry.c src/home.c ${generated}/entry_script.c)
+add_library(opencode_loader_objects OBJECT src/entry.c src/home.c src/others.c ${generated}/entry_script.c)
 target_include_directories(opencode_loader_objects PUBLIC src)
 target_link_libraries(opencode_loader_objects PUBLIC spisor_program)
 spisor_strict_warnings(opencode_loader_objects)
