@@ -5,12 +5,17 @@
 
 #define OPENCODE_HOME_PLACE_COUNT 4
 
-/** Where OpenCode's folder is, the one with its settings and plugins, for spisor_program_find_home. */
+/**
+ * Where OpenCode's folder is, the one with its settings and plugins, for spisor_program_find_home.
+ *
+ * @implNote OpenCode takes a relative XDG_CONFIG_HOME as it is, against the XDG rules, so its folder is another one in
+ * each folder it is started in, and 2.6.7 loads no plugin below one. It is refused, as the others are.
+ */
 extern const spisor_program_home_place OPENCODE_HOME_PLACES[OPENCODE_HOME_PLACE_COUNT];
 
 /**
- * Whether OpenCode is there: its command on the PATH of program, or home, which its desktop app makes too and which has
- * no command. 1 with *is_there set; 0 with *refusal set, or with it NULL when memory runs out.
+ * Whether OpenCode is there: its command on the PATH of program, or in home something that is not this loader's own, as
+ * its desktop app writes there, which may have no command. 1 with *is_there set; 0 with *refusal set, or with it NULL when memory runs out.
  */
 int opencode_look(spisor_program *program, const char *home, int *is_there, cJSON **refusal);
 

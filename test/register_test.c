@@ -2,6 +2,7 @@
 #include "old_starter.h"
 
 #include "active_set.h"
+#include "links.h"
 #include "run_records.h"
 
 /**
@@ -385,6 +386,148 @@ static void a_word_it_does_not_know_is_refused(void) {
     finish_world(&world);
 }
 
+static void remove_loader(host_world *world, const char *label) {
+    const char *arguments[] = {"remove", LOADER, NULL};
+    program run;
+    if (world_run(world, &run, arguments, NULL) != 0) {
+        fprintf(stderr, "%s: remove answered %d: %s\n", label, run.exit_code, run.err);
+        check_failures++;
+    }
+    program_free(&run);
+}
+
+static void expect_unregistered(const host_world *world, const char *label) {
+    cJSON *registration = registration_in(world, LOADER);
+    if (registration != NULL || exists_in(world->base.user, ENTRY)) {
+        fprintf(stderr, "%s: the loader or its entry is there\n", label);
+        check_failures++;
+    }
+    cJSON_Delete(registration);
+}
+
+static void a_remove_takes_its_entry_and_nothing_of_the_users(void) {
+    host_world world;
+    start_opencode_world(&world, "removed");
+    put_opencode(&world);
+    write_their_files(&world);
+    expect_install(&world, 0, NULL, "beside files of the user");
+    expect_entry(&world, "beside files of the user");
+    remove_loader(&world, "beside files of the user");
+    expect_unregistered(&world, "once removed");
+    expect_their_files(&world, "once removed");
+    finish_world(&world);
+}
+
+static void remove_opencode(const host_world *world) {
+    char *path = runtime_joined(world->bin, "opencode" EXECUTABLE_ENDING);
+    CHECK(remove(path) == 0);
+    spisor_memory_release(path);
+}
+
+/** What the loader itself leaves in OpenCode's folder says nothing of an OpenCode. */
+static void its_own_files_are_not_taken_for_opencode(void) {
+    host_world world;
+    start_opencode_world(&world, "own-files");
+    put_opencode(&world);
+    expect_install(&world, 0, NULL, "with OpenCode");
+    write_in(world.base.user, ".config/opencode/config/settings.json", "{}");
+    write_in(world.base.user, ".config/opencode/config/.settings.lock", "");
+    remove_loader(&world, "with OpenCode");
+    remove_opencode(&world);
+    expect_install(&world, 0, "OpenCode was not found", "without OpenCode");
+    expect_unregistered(&world, "without OpenCode");
+    write_in(world.base.user, ".config/opencode/service.json", "{}");
+    expect_install(&world, 0, NULL, "with the desktop app, which has no command");
+    expect_registered(&world, NATIVE_VERSION, "with the desktop app");
+    expect_entry(&world, "with the desktop app");
+    finish_world(&world);
+}
+
+/** Expects an install, given value under the variable name unless that is NULL, to refuse the loader and say said. */
+static void expect_refused_install(host_world *world, const char *name, const char *value, const char *said) {
+    char label[32];
+    program run;
+    char *index = index_path_of(&world->base);
+    const char *arguments[] = {"install", "--catalog", index, "--host", LOADER, NULL};
+    snprintf(label, sizeof label, "refused-%d", ++world->runs);
+    prepare_program(&run, world->streams, label);
+    cJSON *list = strings_of(arguments);
+    cJSON *environment = world_environment(world);
+    if (name != NULL) {
+        cJSON_AddStringToObject(environment, name, value);
+    }
+    program_start(&run, SPISOR_HOST_PATH, list, environment, world->base.root, 1);
+    CHECK(program_finish(&run, 120000) == 1);
+    expect_contains(run.out, said, "a refused install");
+    program_free(&run);
+    cJSON_Delete(environment);
+    cJSON_Delete(list);
+    spisor_memory_release(index);
+}
+
+static void a_strangers_file_at_the_entry_is_refused_and_stays(void) {
+    static const char STRANGERS[] = "export const theirs = 1;";
+    host_world world;
+    start_opencode_world(&world, "stranger");
+    put_opencode(&world);
+    write_in(world.base.user, ENTRY, STRANGERS);
+    expect_refused_install(&world, NULL, NULL, "spisor-opencode-loader.js");
+    char *kept = text_in(world.base.user, ENTRY);
+    check_text(kept, STRANGERS, "the stranger's file");
+    spisor_memory_release(kept);
+    CHECK(!exists_in(world.base.user, ENTRY ".yours"));
+    finish_world(&world);
+}
+
+static void a_link_at_the_entry_is_not_written_through(void) {
+    static const char THEIRS_BEHIND[] = "export const behind = 1;";
+    host_world world;
+    start_opencode_world(&world, "link");
+    put_opencode(&world);
+    write_in(world.base.user, "elsewhere.js", THEIRS_BEHIND);
+    write_in(world.base.user, ".config/opencode/plugins/mine.js", "mine");
+    char *target = runtime_joined(world.base.user, "elsewhere.js");
+    char *link = runtime_joined(world.base.user, ENTRY);
+    if (create_link_or_skip(link, target)) {
+        expect_refused_install(&world, NULL, NULL, "spisor-opencode-loader.js");
+        char *behind = text_in(world.base.user, "elsewhere.js");
+        check_text(behind, THEIRS_BEHIND, "the file behind the link");
+        CHECK(is_link(link));
+        spisor_memory_release(behind);
+    }
+    spisor_memory_release(link);
+    spisor_memory_release(target);
+    finish_world(&world);
+}
+
+static void a_relative_folder_is_refused_by_the_install(void) {
+    static const char *const VARIABLES[] = {"HUB_OPENCODE_DIR", "OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME"};
+    for (size_t index = 0; index < sizeof VARIABLES / sizeof *VARIABLES; index++) {
+        char label[32];
+        host_world world;
+        snprintf(label, sizeof label, "relative-%d", (int)index);
+        start_opencode_world(&world, label);
+        put_opencode(&world);
+        expect_refused_install(&world, VARIABLES[index], "relative/one", VARIABLES[index]);
+        expect_unregistered(&world, VARIABLES[index]);
+        finish_world(&world);
+    }
+}
+
+static void an_entry_the_user_changed_is_kept_beside_the_new_one(void) {
+    static const char CHANGED[] = "// changed by the user";
+    host_world world;
+    start_world_over_data(&world, "changed", LOADER_PATH);
+    write_in(world.base.user, ENTRY, CHANGED);
+    expect_install(&world, 0, NULL, "over an entry the user changed");
+    expect_registered(&world, NATIVE_VERSION, "over an entry the user changed");
+    expect_entry(&world, "over an entry the user changed");
+    char *kept = text_in(world.base.user, ENTRY ".yours");
+    check_text(kept, CHANGED, "what the user had");
+    spisor_memory_release(kept);
+    finish_world(&world);
+}
+
 typedef struct program_case {
     const char *name;
     void (*prove)(void);
@@ -404,11 +547,17 @@ int main(int count, char **arguments) {
         CASE(an_install_is_refused_while_the_service_runs),
         CASE(what_an_install_did_not_come_to_is_done_by_its_command),
         CASE(a_word_it_does_not_know_is_refused),
+        CASE(a_remove_takes_its_entry_and_nothing_of_the_users),
+        CASE(its_own_files_are_not_taken_for_opencode),
+        CASE(a_strangers_file_at_the_entry_is_refused_and_stays),
+        CASE(a_link_at_the_entry_is_not_written_through),
+        CASE(a_relative_folder_is_refused_by_the_install),
+        CASE(an_entry_the_user_changed_is_kept_beside_the_new_one),
     };
     for (size_t index = 0; index < sizeof CASES / sizeof *CASES; index++) {
         if (count < 2 || strcmp(arguments[1], CASES[index].name) == 0) {
             CASES[index].prove();
         }
     }
-    return check_summary("register_test");
+    return summary_with_links("register_test");
 }
