@@ -194,7 +194,9 @@ static size_t looks_of(const kept *keeper) {
     return count;
 }
 
-/** Waits for a look that began after this was called and for what the keeper made of it, which the next look follows. */
+/**
+ * Waits for a look that began after this was called and for what the keeper made of it, which the next look follows.
+ */
 static void await_a_look(const kept *keeper, const char *label) {
     size_t awaited = looks_of(keeper) + 2;
     double since = runtime_now_milliseconds();
