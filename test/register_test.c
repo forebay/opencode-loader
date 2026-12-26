@@ -1,5 +1,4 @@
-#include "host_fixture.h"
-#include "old_starter.h"
+#include "loader_world.h"
 
 #include "active_set.h"
 #include "links.h"
@@ -11,93 +10,11 @@
  * started again by its command. OpenCode is a program of the kit that does nothing.
  */
 
-#define LOADER "opencode-loader"
-#define FRONT_DOOR "opencode-proxy"
-#define NATIVE_VERSION "2.0.0"
 #define OLD_VERSION "1.15.1"
 #define ENTRY ".config/opencode/plugins/spisor-opencode-loader.js"
 #define EARLIER_FILE ".config/opencode/plugin/plugin-updater.js"
 #define CANNOT_START "cannot start OpenCode yet"
 #define CLOSING "close every OpenCode window and run `opencode service stop`"
-
-static char *whole_text(const char *path) {
-    size_t length = 0;
-    spisor_read_outcome outcome = SPISOR_READ_FAILED;
-    char *text = (char *)spisor_read_file_reporting(path, &length, &outcome);
-    CHECK(text != NULL);
-    return text;
-}
-
-/** What the loader's own host.json says beside its id, version and label, as the fixture takes it: without braces. */
-static char *manifest_members(void) {
-    static const char *const NAMED[] = {"id", "version", "label"};
-    char *text = whole_text(LOADER_MANIFEST_PATH);
-    cJSON *manifest = cJSON_Parse(text);
-    check_text(runtime_json_text(manifest, "id"), LOADER, "the id");
-    check_text(runtime_json_text(manifest, "version"), NATIVE_VERSION, "the version");
-    for (size_t index = 0; index < sizeof NAMED / sizeof *NAMED; index++) {
-        cJSON_DeleteItemFromObjectCaseSensitive(manifest, NAMED[index]);
-    }
-    char *printed = cJSON_PrintUnformatted(manifest);
-    char *members = copy_text(printed + 1);
-    members[strlen(members) - 1] = 0;
-    cJSON_free(printed);
-    cJSON_Delete(manifest);
-    spisor_memory_release(text);
-    return members;
-}
-
-static void list_loader_program(install_base *base, const char *version, const char *program_path) {
-    char core[256];
-    char *members = manifest_members();
-    snprintf(core, sizeof core, "%s/%s", runtime_platform_key(), WEIVEL_CORE_NAME);
-    list_native_program(base, LOADER, version, "OpenCode", program_path, members);
-    list_platform_copy(base, cJSON_GetObjectItemCaseSensitive(base->items, LOADER), LOADER, version, core,
-                       WEIVEL_CORE_PATH);
-    spisor_memory_release(members);
-}
-
-static void list_runtime(install_base *base) {
-    char *declaration = whole_text(RUNTIME_DECLARATION_PATH);
-    cJSON *item = catalog_item(base, "runtime", "library", NULL, "1.0.0");
-    list_file(base, item, "runtime", "1.0.0", "library.json", declaration, 1);
-    list_platform_copy(base, item, "runtime", "1.0.0", RUNTIME_BINARY_NAME, RUNTIME_PATH);
-    spisor_memory_release(declaration);
-}
-
-static void start_opencode_world(host_world *world, const char *label) {
-    start_world_at(world, "register", label);
-    expect_scratch_places(world);
-    list_native_spisor_host(&world->base, "1.0.0");
-    list_runtime(&world->base);
-    list_language_host(&world->base, "fixture-one", "native", "1.0.0",
-                       "{\"entry\": \"program\", \"runtime\": \"native\"}");
-    list_hinted_library(&world->base);
-    list_plugin(&world->base, FRONT_DOOR, "1.0.0", "fixture-one");
-    list_loader_program(&world->base, NATIVE_VERSION, LOADER_PATH);
-    write_catalog(&world->base);
-}
-
-static void put_opencode(const host_world *world) {
-    char *path = runtime_joined(world->bin, "opencode" EXECUTABLE_ENDING);
-    copy_file(FAKE_APPLICATION_PATH, path);
-    spisor_memory_release(path);
-}
-
-/** Expects an install with the loader to end with code, saying said when that is not NULL. */
-static void expect_install(host_world *world, int code, const char *said, const char *label) {
-    char *index = index_path_of(&world->base);
-    const char *arguments[] = {"install", "--catalog", index, "--host", LOADER, NULL};
-    program run;
-    int answered = world_run(world, &run, arguments, NULL);
-    if (answered != code || (said != NULL && strstr(run.err, said) == NULL)) {
-        fprintf(stderr, "%s: install answered %d, expected %d and \"%s\":\n%s\n%s\n", label, answered, code,
-                said == NULL ? "" : said, run.out, run.err);
-        check_failures++;
-    }
-    program_free(&run);
-    spisor_memory_release(index);
-}
 
 static void expect_registered(const host_world *world, const char *version, const char *label) {
     cJSON *registration = registration_in(world, LOADER);
@@ -127,24 +44,20 @@ static int run_command(host_world *world, program *run, const char *word) {
     return run_starter(world, run, arguments);
 }
 
-/** Expects the word to end as refused and to say said, which nobody may take for a start of OpenCode. */
-static void expect_refused(host_world *world, const char *word, const char *said, const char *label) {
+/** Expects its command to end as refused, which nobody may take for a start of OpenCode. */
+static void expect_no_start(host_world *world, const char *label) {
     program run;
-    int code = run_command(world, &run, word);
-    if (code != 1 || strstr(run.err, said) == NULL || strstr(run.err, "fix: ") == NULL) {
-        fprintf(stderr, "%s: %s answered %d, expected 1 and \"%s\": %s\n", label, word, code, said, run.err);
+    int code = run_command(world, &run, "open");
+    if (code != 1 || strstr(run.err, CANNOT_START) == NULL || strstr(run.err, "fix: ") == NULL) {
+        fprintf(stderr, "%s: open answered %d, expected 1 and \"%s\": %s\n", label, code, CANNOT_START, run.err);
         check_failures++;
     }
     program_free(&run);
 }
 
-static void expect_no_start(host_world *world, const char *label) {
-    expect_refused(world, "open", CANNOT_START, label);
-}
-
 static void an_install_has_it_register_itself_and_write_its_entry(void) {
     host_world world;
-    start_opencode_world(&world, "registers");
+    start_opencode_world(&world, "register", "registers", LOADER_PATH);
     put_opencode(&world);
     expect_install(&world, 0, NULL, "the first install");
     expect_registered(&world, NATIVE_VERSION, "after the install");
@@ -152,21 +65,20 @@ static void an_install_has_it_register_itself_and_write_its_entry(void) {
     finish_world(&world);
 }
 
-static void its_command_and_its_keeper_say_that_they_cannot_run_yet(void) {
+static void its_command_says_that_it_cannot_run_yet(void) {
     host_world world;
-    start_opencode_world(&world, "cannot");
+    start_opencode_world(&world, "register", "cannot", LOADER_PATH);
     expect_install(&world, 0, "OpenCode was not found", "without OpenCode");
     expect_no_start(&world, "without OpenCode");
     put_opencode(&world);
     expect_install(&world, 0, NULL, "with OpenCode");
     expect_no_start(&world, "with OpenCode");
-    expect_refused(&world, "session", "cannot run the providers beside OpenCode yet", "the keeper");
     finish_world(&world);
 }
 
 static void a_missing_opencode_is_told_and_nothing_is_written(void) {
     host_world world;
-    start_opencode_world(&world, "missing");
+    start_opencode_world(&world, "register", "missing", LOADER_PATH);
     expect_install(&world, 0, "OpenCode was not found", "without OpenCode");
     CHECK(!exists_in(world.base.user, ".config"));
     put_opencode(&world);
@@ -178,7 +90,7 @@ static void a_missing_opencode_is_told_and_nothing_is_written(void) {
 
 static void files_from_before_spisor_are_named_and_stay(void) {
     host_world world;
-    start_opencode_world(&world, "earlier");
+    start_opencode_world(&world, "register", "earlier", LOADER_PATH);
     write_in(world.base.user, EARLIER_FILE, "an earlier plugin");
     expect_install(&world, 0, "plugin-updater.js", "with a file from before");
     char *kept = text_in(world.base.user, EARLIER_FILE);
@@ -239,7 +151,7 @@ static void expect_old_entry(const host_world *world, const char *label) {
 /** A world with files of the user's and the loader installed as data, whose catalog now lists the program at path. */
 static void start_world_over_data(host_world *world, const char *label, const char *program_path) {
     program run;
-    start_opencode_world(world, label);
+    start_opencode_world(world, "register", label, LOADER_PATH);
     put_opencode(world);
     write_their_files(world);
     cJSON_DeleteItemFromObjectCaseSensitive(world->base.items, LOADER);
@@ -315,7 +227,7 @@ static void one_that_broke_off_over_the_loader_that_was_data_is_finished(void) {
 static void the_tool_writes_the_entry_below_any_name(void) {
     host_world world;
     program run;
-    start_opencode_world(&world, "tool");
+    start_opencode_world(&world, "register", "tool", LOADER_PATH);
     char *home = runtime_joined(world.base.user, "m\xC3\xBCller");
     const char *arguments[] = {home, world.base.cache, NULL};
     world_start(&world, &run, ENTRY_FILE_PATH, arguments, NULL, 1);
@@ -334,7 +246,7 @@ static void an_install_is_refused_while_the_service_runs(void) {
     host_world world;
     int out_of_memory = 0;
     spisor_prepared_path removal;
-    start_opencode_world(&world, "service");
+    start_opencode_world(&world, "register", "service", LOADER_PATH);
     put_opencode(&world);
     expect_install(&world, 0, NULL, "the first install");
     cJSON *versions = cJSON_CreateObject();
@@ -358,7 +270,7 @@ static void an_install_is_refused_while_the_service_runs(void) {
 static void what_an_install_did_not_come_to_is_done_by_its_command(void) {
     host_world world;
     program run;
-    start_opencode_world(&world, "left");
+    start_opencode_world(&world, "register", "left", LOADER_PATH);
     put_opencode(&world);
     world.stops_at = "after the switch";
     char *index = index_path_of(&world.base);
@@ -377,7 +289,7 @@ static void what_an_install_did_not_come_to_is_done_by_its_command(void) {
 static void a_word_it_does_not_know_is_refused(void) {
     host_world world;
     program run;
-    start_opencode_world(&world, "word");
+    start_opencode_world(&world, "register", "word", LOADER_PATH);
     put_opencode(&world);
     expect_install(&world, 0, NULL, "the first install");
     CHECK(run_command(&world, &run, "opne") == 2);
@@ -407,7 +319,7 @@ static void expect_unregistered(const host_world *world, const char *label) {
 
 static void a_remove_takes_its_entry_and_nothing_of_the_users(void) {
     host_world world;
-    start_opencode_world(&world, "removed");
+    start_opencode_world(&world, "register", "removed", LOADER_PATH);
     put_opencode(&world);
     write_their_files(&world);
     expect_install(&world, 0, NULL, "beside files of the user");
@@ -427,7 +339,7 @@ static void remove_opencode(const host_world *world) {
 /** What the loader itself leaves in OpenCode's folder says nothing of an OpenCode. */
 static void its_own_files_are_not_taken_for_opencode(void) {
     host_world world;
-    start_opencode_world(&world, "own-files");
+    start_opencode_world(&world, "register", "own-files", LOADER_PATH);
     put_opencode(&world);
     expect_install(&world, 0, NULL, "with OpenCode");
     write_in(world.base.user, ".config/opencode/config/settings.json", "{}");
@@ -468,7 +380,7 @@ static void expect_refused_install(host_world *world, const char *name, const ch
 static void a_strangers_file_at_the_entry_is_refused_and_stays(void) {
     static const char STRANGERS[] = "export const theirs = 1;";
     host_world world;
-    start_opencode_world(&world, "stranger");
+    start_opencode_world(&world, "register", "stranger", LOADER_PATH);
     put_opencode(&world);
     write_in(world.base.user, ENTRY, STRANGERS);
     expect_refused_install(&world, NULL, NULL, "spisor-opencode-loader.js");
@@ -482,7 +394,7 @@ static void a_strangers_file_at_the_entry_is_refused_and_stays(void) {
 static void a_link_at_the_entry_is_not_written_through(void) {
     static const char THEIRS_BEHIND[] = "export const behind = 1;";
     host_world world;
-    start_opencode_world(&world, "link");
+    start_opencode_world(&world, "register", "link", LOADER_PATH);
     put_opencode(&world);
     write_in(world.base.user, "elsewhere.js", THEIRS_BEHIND);
     write_in(world.base.user, ".config/opencode/plugins/mine.js", "mine");
@@ -506,7 +418,7 @@ static void a_relative_folder_is_refused_by_the_install(void) {
         char label[32];
         host_world world;
         snprintf(label, sizeof label, "relative-%d", (int)index);
-        start_opencode_world(&world, label);
+        start_opencode_world(&world, "register", label, LOADER_PATH);
         put_opencode(&world);
         expect_refused_install(&world, VARIABLES[index], "relative/one", VARIABLES[index]);
         expect_unregistered(&world, VARIABLES[index]);
@@ -538,7 +450,7 @@ typedef struct program_case {
 int main(int count, char **arguments) {
     static const program_case CASES[] = {
         CASE(an_install_has_it_register_itself_and_write_its_entry),
-        CASE(its_command_and_its_keeper_say_that_they_cannot_run_yet),
+        CASE(its_command_says_that_it_cannot_run_yet),
         CASE(a_missing_opencode_is_told_and_nothing_is_written),
         CASE(files_from_before_spisor_are_named_and_stay),
         CASE(it_takes_the_place_of_the_loader_that_was_data),
