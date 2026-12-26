@@ -62,6 +62,9 @@ static int run(int count, char **arguments) {
         return cli_refuse(refusal);
     }
     int is_registered = opencode_register(program, &refusal);
+    if (!is_registered) {
+        spisor_program_refuse(program, refusal);
+    }
     spisor_program_close(program);
     return is_registered ? finish(asked) : cli_refuse(refusal);
 }
