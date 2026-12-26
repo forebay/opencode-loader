@@ -1,21 +1,18 @@
 #ifndef HOME_H
 #define HOME_H
 
-#include "cJSON.h"
+#include "program/program.h"
+
+#define OPENCODE_HOME_PLACE_COUNT 4
+
+/** Where OpenCode's folder is, the one with its settings and plugins, for spisor_program_find_home. */
+extern const spisor_program_home_place OPENCODE_HOME_PLACES[OPENCODE_HOME_PLACE_COUNT];
 
 /**
- * The folder OpenCode reads its settings and plugins from in environment, {<name>: <value>}: HUB_OPENCODE_DIR, else
- * OPENCODE_CONFIG_DIR, else `opencode` in an absolute XDG_CONFIG_HOME, else ~/.config/opencode. Freed; NULL with
- * *refusal set for a relative path in one of the first two or when nothing names the user's home, and NULL with it NULL
- * when memory runs out.
+ * Whether OpenCode is there: its command on the PATH of program, or home, which its desktop app makes too and which has
+ * no command. 1 with *is_there set; 0 with *refusal set, or with it NULL when memory runs out.
  */
-char *opencode_home(const cJSON *environment, cJSON **refusal);
-
-/**
- * Whether OpenCode is there: its command on the PATH of environment, or home, which its desktop app makes too and
- * which has no command. 0 with *out_of_memory set when memory runs out.
- */
-int opencode_is_there(const cJSON *environment, const char *home, int *out_of_memory);
+int opencode_look(spisor_program *program, const char *home, int *is_there, cJSON **refusal);
 
 /**
  * Which files of the loader and its login plugins from before spisor lie in home, as a line for the user with what to

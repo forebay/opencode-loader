@@ -31,7 +31,7 @@ target_link_libraries(opencode_loader_objects PUBLIC spisor_program)
 spisor_strict_warnings(opencode_loader_objects)
 
 add_executable(opencode-loader src/main.c src/register.c)
-target_link_libraries(opencode-loader PRIVATE opencode_loader_objects spisor_program spisor_allocator naula)
+target_link_libraries(opencode-loader PRIVATE opencode_loader_objects spisor_allocator)
 spisor_strict_warnings(opencode-loader)
 
 set(opencode_loader_bundle ${PROJECT_BINARY_DIR}/bundles/opencode-loader)
