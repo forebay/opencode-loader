@@ -4,8 +4,8 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { REPOSITORY } from "../scripts/library-build.ts";
-import { changedFiles, filesUnder, leakedFiles, realOpencodeFiles } from "../siblings/opencode-proxy/test/fixtures/real-home.js";
-import { homeWithEntry, installedLanguageHost, realPlaces, replacedInProcessEntry, replacedKeeper, setLoaderSetting, changedBound, storeModelMap, type Home } from "./home.js";
+import { changedFiles, leakedFiles, realOpencodeFiles } from "../siblings/opencode-proxy/test/fixtures/real-home.js";
+import { contentsUnder, homeWithEntry, installedLanguageHost, realPlaces, replacedInProcessEntry, replacedKeeper, setLoaderSetting, changedBound, storeModelMap, type Home } from "./home.js";
 import { bundledProvider, MODEL, PROVIDER, providerManifest, SERVED } from "./provider.js";
 import { userPathEntriesUnder } from "./user-path.js";
 
@@ -391,7 +391,7 @@ beforeEach(() => rmSync(storage(), { force: true }));
 beforeAll(async () => {
   realBefore = await realOpencodeFiles(REAL_HOME);
   realSpisorPlaces = await realPlaces(process.env);
-  realSpisorBefore = await filesUnder(realSpisorPlaces);
+  realSpisorBefore = await contentsUnder(realSpisorPlaces);
   home = await homeWithEntry(async (stage) => [{ manifest: providerManifest(), entry_source: await bundledProvider(join(stage, PROVIDER)), settings: {} }]);
   copyFileSync(join(REPOSITORY, "test", DRIVER), join(home.base, DRIVER));
   changedBound(home, "START_BOUND_MILLISECONDS", START_BOUND_MILLISECONDS);
@@ -401,7 +401,7 @@ beforeAll(async () => {
 afterAll(async () => {
   try {
     expect(await leakedFiles(REAL_HOME, realBefore, basename(home.base))).toEqual([]);
-    expect(changedFiles(realSpisorBefore, await filesUnder(realSpisorPlaces))).toEqual([]);
+    expect(changedFiles(realSpisorBefore, await contentsUnder(realSpisorPlaces))).toEqual([]);
     expect(userPathEntriesUnder(home.base)).toEqual([]);
   } finally {
     home?.remove();
