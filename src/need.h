@@ -8,16 +8,18 @@
  * killed.
  */
 
-/** Whether process, an id above zero, runs. */
-int opencode_is_running(double process);
+/** Notes the application by its id, above zero, and by when it started; whether it runs. */
+int opencode_is_there(double process);
 
 /** Whether nobody holds the other end of the input, or it is no pipe and at its end. */
 int opencode_is_input_over(void);
 
-/** Waits from now on, in threads that live as long as this process, for both ends; 0 when no thread could start. */
-int opencode_await_ends(double application);
+/**
+ * Waits from now on for the end of the input, in a thread that lives as long as this process; 0 when none could start.
+ */
+int opencode_await_input(void);
 
-/** Whether one of them came, asked from any thread. */
+/** Whether the input or the application noted came to its end, asked from any thread. */
 int opencode_is_unneeded(void);
 
 #endif

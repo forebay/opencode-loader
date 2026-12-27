@@ -61,7 +61,7 @@ int opencode_may_keep(int count, char **arguments, int *code) {
                             "give it " FOR_OPTION " and the id of the process they are held for");
         return 0;
     }
-    if (!opencode_is_running(application)) {
+    if (!opencode_is_there(application)) {
         *code = CLI_EXIT_DONE;
         return 0;
     }
@@ -130,7 +130,7 @@ int opencode_keep(spisor_program *program, int count, char **arguments) {
     cJSON *refusal = NULL;
     cli_take_stops();
     cli_outlive_readers();
-    if (!opencode_await_ends(application)) {
+    if (!opencode_await_input()) {
         return cli_refuse(NULL);
     }
     opencode_opening opening = opencode_open_layers(program, &listener, &layers, &refusal);
