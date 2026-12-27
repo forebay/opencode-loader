@@ -813,9 +813,9 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
       expect(await shownOf(said, /-provider is|^fix: (wait|sign in again)$/)).toEqual(said);
     }, RUN_TIMEOUT_MILLISECONDS);
 
-    it("shows the first warnings of a flood and tells how many more there were", async () => {
+    it("shows the first warnings of a flood, and as the keeper ends how many more there were and the last", async () => {
       const said = Array.from({ length: 1000 }, (_, number) => [`numbers-provider ended as process ${number}`, `fix: look at ${number}`]).flat();
-      expect(await shownOf(said, /ended as process|^fix: look at|not shown/)).toEqual([...said.slice(0, 60), "opencode-loader: 970 more warnings came within a minute and are not shown"]);
+      expect(await shownOf(said, /ended as process|^fix: look at|not shown/)).toEqual([...said.slice(0, 60), "opencode-loader: 970 more warnings came within a minute and are not shown but for the last", ...said.slice(-2)]);
     }, RUN_TIMEOUT_MILLISECONDS);
 
     it("starts another keeper for one that ended by itself, and closes it with the last folder", async () => {
@@ -831,6 +831,19 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
       const report = await loaded(process.execPath, []);
       expectRefused(report, "no host today");
       expect(report.ours.outcome).toContain("numbers-provider needs a newer host\nfix: update it");
+    } finally {
+      restores.forEach((restore) => restore());
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("tells the last that they said in the refusal, though so much came before it that it was not shown", async () => {
+    const flood = Array.from({ length: 1000 }, (_, number) => `numbers-provider ended as process ${number}\nfix: look at ${number}`);
+    const says = [...flood, "numbers-provider needs a newer host", "fix: update it"].join("\n");
+    const restores = [replacedInProcessEntry(home, () => NO_HOST), replacedKeeper(home, `process.exitCode = 1;\nconsole.error(${JSON.stringify(says)});\n`)];
+    try {
+      const { ours } = await loaded(process.execPath, []);
+      expect(ours.outcome).toContain("process 999\nfix: look at 999\nnumbers-provider needs a newer host\nfix: update it");
+      expect(ours.outcome.split("ended as process")).toHaveLength(30);
     } finally {
       restores.forEach((restore) => restore());
     }
