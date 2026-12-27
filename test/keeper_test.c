@@ -94,7 +94,7 @@ static void end_input(kept *keeper) {
 
 /** Has the keeper write into a pipe that this process reads. */
 static held_end hold_output(kept *keeper) {
-    snprintf(keeper->output_path, sizeof keeper->output_path, "%s-output", keeper->input_path);
+    snprintf(keeper->output_path, sizeof keeper->output_path, "%s/keeper.output", keeper->world.base.root);
     CHECK(mkfifo(keeper->output_path, 0600) == 0);
     held_end output = open(keeper->output_path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     CHECK(output >= 0);
