@@ -160,12 +160,12 @@ export function setLoaderSetting(home: Home, key: string, value: unknown): Promi
 
 type Bound = "START_BOUND_MILLISECONDS" | "STOP_BOUND_MILLISECONDS" | "SETTLE_MILLISECONDS" | "QUIET_MILLISECONDS" | "HOLD_MILLISECONDS";
 
-/** Shortens a bound the written entry waits out, so that a test need not. */
-export function shortenedBound(home: Home, name: Bound, milliseconds: number): void {
+/** Gives a bound of the written entry another length, a shorter one where a test would have to wait it out. */
+export function changedBound(home: Home, name: Bound, milliseconds: number): void {
   const text = readFileSync(home.entry, "utf8");
-  const shortened = text.replace(new RegExp(`(const ${name} = )\\d+`), `$1${milliseconds}`);
-  if (shortened === text) throw new Error(`${home.entry} names no other ${name}`);
-  writeFileSync(home.entry, shortened);
+  const changed = text.replace(new RegExp(`(const ${name} = )\\d+`), `$1${milliseconds}`);
+  if (changed === text) throw new Error(`${home.entry} names no other ${name}`);
+  writeFileSync(home.entry, changed);
 }
 
 /** Has the written entry run `script` with this Node in the place of the loader's session, until the answer is called. */

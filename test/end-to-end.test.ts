@@ -21,7 +21,7 @@ import { OWN_ANSWER, OWN_MODEL, ownProvider, type OwnProvider } from "../sibling
 import { leakedFiles, realOpencodeFiles } from "../siblings/opencode-proxy/test/fixtures/real-home.js";
 import { builtCatalog, checkedSpisorHost, spisorHost, type World } from "./catalog-world.js";
 import { endToEndRoot, liesUnderOnWindows } from "./end-to-end-gate.js";
-import { homeWithEntry, layerProcess, liveRuns, LOADER, recordRunHere, replacedInProcessEntry, runRecords, setLoaderSetting, shortenedBound, storeModelMap, type Home } from "./home.js";
+import { homeWithEntry, layerProcess, liveRuns, LOADER, recordRunHere, replacedInProcessEntry, runRecords, setLoaderSetting, changedBound, storeModelMap, type Home } from "./home.js";
 import { bundledProvider, MODEL, MODEL_REFERENCE, PROVIDER, providerManifest, SERVED } from "./provider.js";
 import { openedTerminal, recentIn, type Terminal } from "./terminal.js";
 import { APP_PROMPTS, desktopApp } from "./desktop-app.js";
@@ -159,7 +159,7 @@ export async function startHost(options) {
   itOnce.each([
     ["is refused", {}, (laid: Laid) => setLoaderSetting(laid.home, "plugins.opencode-proxy.enabled", false), "plugins.opencode-proxy.enabled"],
     ["was removed but for its entry", {}, async (laid: Laid) => rmSync(laid.home.places.SPISOR_CACHE!, REMOVE), "spisor did not start opencode-loader"],
-    ["runs a provider that fails at its start", { mode: 5 }, async (laid: Laid) => shortenedBound(laid.home, "SETTLE_MILLISECONDS", 2000), "the provider test-provider is not running, as its activate threw"],
+    ["runs a provider that fails at its start", { mode: 5 }, async (laid: Laid) => changedBound(laid.home, "SETTLE_MILLISECONDS", 2000), "the provider test-provider is not running, as its activate threw"],
   ])("answers through the user's own provider when this loader %s, and tells the reason to who asks for its model", async (_what, settings, broken, reason) => {
     const laid = await laidOut(settings);
     await broken(laid);
@@ -262,7 +262,7 @@ export async function startHost(options) {
   async function firstStart(start: (original: string) => string, configuration: object = {}, providerId = PROVIDER_ID): Promise<Laid & Witness> {
     const laid = await laidOut({}, configuration);
     if (providerId !== PROVIDER_ID) setProviderId(laid.home, providerId);
-    shortenedBound(laid.home, "START_BOUND_MILLISECONDS", 12000);
+    changedBound(laid.home, "START_BOUND_MILLISECONDS", 12000);
     replacedInProcessEntry(laid.home, start);
     return { ...laid, ...witnessIn(laid.home.opencodeConfig, [PROVIDER_ID, RENAMED]) };
   }
