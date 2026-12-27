@@ -2,7 +2,7 @@
 #define DESKTOP_APP_H
 
 /**
- * Whether program, or the file it links to, is OpenCode's desktop app, which opens a window whatever it is told. It is
+ * Whether program, for a link the file it leads to, is OpenCode's desktop app, which opens a window whatever it is told. It is
  * known by files of its package beside it, as starting it to ask would open that window. 0 for no, and with
  * *out_of_memory set when memory runs out.
  *
