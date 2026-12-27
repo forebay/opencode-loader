@@ -717,12 +717,26 @@ const scenarios: Record<string, () => Promise<object>> = {
     await pause(4000);
     return { ...(await folder.asked(OURS)) };
   },
-  /** A prompt while what an older version of the entry shares in this process has a host, for `given` milliseconds. */
+  /**
+   * A prompt while what an older version of the entry shares in this process has a host. One that `leaves` lets go of it
+   * once that was seen, and its host has stopped once it was asked for again after that.
+   */
   async updated() {
-    const older: { held?: object; stopped: Promise<void> } = { held: {}, stopped: Promise.resolve() };
+    const looks = { atHeld: 0, atLeaving: 0 };
+    let isStopped = false;
+    const older = {
+      get held(): object | undefined {
+        looks.atHeld += 1;
+        return looks.atHeld > 1 && given === "leaves" ? undefined : {};
+      },
+      get stopped(): Promise<void> {
+        if (looks.atHeld > 1 && given === "leaves") looks.atLeaving += 1;
+        isStopped = looks.atLeaving > 1;
+        return isStopped ? Promise.resolve() : new Promise(() => {});
+      },
+    };
     (globalThis as Record<symbol, unknown>)[Symbol.for("spisor in-process opencode-loader 0")] = older;
-    void pause(Number(given) / 2).then(() => Object.assign(older, { held: undefined, stopped: pause(Number(given) / 2) }));
-    return { ...(await (await Folder.of(await loaded())).asked(OURS)) };
+    return { ...(await (await Folder.of(await loaded())).asked(OURS)), isStopped };
   },
   /** A folder that goes while a start is under way that is then refused. */
   async goneBeforeRefusal() {
