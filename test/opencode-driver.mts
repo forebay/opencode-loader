@@ -26,8 +26,8 @@ interface Listed {
   models: Map<string, { id: string }>;
 }
 
-/** The user's model, one of OpenCode's own, or one of this loader's, under its id or one that only the host knows. */
-type Named = "own" | "free" | "another free" | "ours" | "unknown";
+/** The user's model, one of OpenCode's own, or one of this loader's: offered, offered no more, or under an id that only the host knows. */
+type Named = "own" | "free" | "another free" | "ours" | "ours gone" | "unknown";
 
 /** A session's first prompt and what stood before it. */
 interface Case {
@@ -58,7 +58,7 @@ const OURS: ModelRef = { providerID: "forebay", id: "claude-sonnet-4-5" };
 /** A model of a provider OpenCode brings itself, which its terminal takes when it lists none the user chose. */
 const FREE: ModelRef = { providerID: "free", id: "f" };
 const ANOTHER_FREE: ModelRef = { providerID: "free", id: "g" };
-const NAMED: Record<Named, ModelRef> = { own: OWN, free: FREE, "another free": ANOTHER_FREE, ours: OURS, unknown: { providerID: "only-the-host-knows", id: "m" } };
+const NAMED: Record<Named, ModelRef> = { own: OWN, free: FREE, "another free": ANOTHER_FREE, ours: OURS, "ours gone": { providerID: OURS.providerID, id: "claude-gone" }, unknown: { providerID: "only-the-host-knows", id: "m" } };
 const TEXT = "hi";
 const EMPTY = { files: [], agents: [] };
 const SHAPES = {
