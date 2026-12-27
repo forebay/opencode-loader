@@ -69,6 +69,11 @@ static void interrupt_keeper(const kept *keeper) {
     SetConsoleCtrlHandler(NULL, FALSE);
 }
 
+/** Ends OpenCode and leaves it as its parent does that never asks for its end. */
+static void end_application_unreaped(const kept *keeper) {
+    CHECK(TerminateProcess(keeper->application.handle, 9));
+}
+
 /** Has the programs this one starts hear Ctrl+C, which one started in the background passes on being deaf to. */
 static void let_programs_be_interrupted(void) {
     SetConsoleCtrlHandler(NULL, FALSE);
@@ -102,6 +107,11 @@ static void drop_output(held_end output) {
 
 static void interrupt_keeper(const kept *keeper) {
     CHECK(kill((pid_t)keeper->run.child.pid, SIGINT) == 0);
+}
+
+/** Ends OpenCode and leaves it as its parent does that never asks for its end. */
+static void end_application_unreaped(const kept *keeper) {
+    CHECK(kill((pid_t)keeper->application.pid, SIGKILL) == 0);
 }
 
 static void let_programs_be_interrupted(void) {
@@ -331,6 +341,19 @@ static void it_ends_with_opencode(void) {
     finish_keeper(&keeper);
 }
 
+/** The system keeps the id of a process that ended until its parent asks, which some never do. */
+static void it_ends_with_an_opencode_nobody_reaped(void) {
+    kept keeper;
+    prepare_keeper(&keeper, "unreaped", KEEPING_LOADER_PATH);
+    start_keeper(&keeper);
+    expect_said(&keeper, "ready\n", "beside an OpenCode nobody reaps");
+    end_application_unreaped(&keeper);
+    expect_end(&keeper, 0, "ready\n", "by an OpenCode nobody reaped");
+    expect_held(&keeper, "left in their time\n", "by an OpenCode nobody reaped");
+    end_input(&keeper);
+    finish_keeper(&keeper);
+}
+
 static void a_signal_ends_it_and_waits_for_no_layer(void) {
     kept keeper;
     prepare_keeper(&keeper, "signal", KEEPING_LOADER_PATH);
@@ -494,6 +517,7 @@ int main(int count, char **arguments) {
         CASE(what_a_layer_warns_of_goes_to_the_errors),
         CASE(it_says_what_serves_anew_and_what_serves_elsewhere),
         CASE(it_ends_with_opencode),
+        CASE(it_ends_with_an_opencode_nobody_reaped),
         CASE(a_signal_ends_it_and_waits_for_no_layer),
         CASE(it_holds_on_when_nobody_reads_it),
         CASE(its_input_ends_an_opening_and_no_leaving),
