@@ -45,8 +45,8 @@ interface Case {
   pickedBefore?: boolean;
   /** Whether the user connected an account to the provider of OpenCode's own, or configured a key for it. */
   account?: "connected" | "configured";
-  /** How long OpenCode runs before the prompt comes. */
-  after?: number;
+  /** Whether the host has long been up as the prompt comes, so that its providers had their time. */
+  isLate?: boolean;
 }
 
 type Hook = (event: Record<string, unknown>) => unknown;
@@ -363,13 +363,59 @@ class Folder {
 }
 
 /** What a host replaced for the test counted of itself. */
-function countedHosts(): { starts: number; stops: number; stopRequests?: number } {
-  return (globalThis as { countedHosts?: { starts: number; stops: number; stopRequests?: number } }).countedHosts!;
+function countedHosts(): { starts: number; stops: number; stopRequests?: number; judged?: number } {
+  return (globalThis as { countedHosts?: ReturnType<typeof countedHosts> }).countedHosts!;
 }
 
-/** Has a host that `HOST_THAT_TAKES_ITS_TIME` replaced take `milliseconds` for each answer it begins from now on. */
-function answersTake(milliseconds: number): void {
-  (globalThis as { answerMilliseconds?: number }).answerMilliseconds = milliseconds;
+/** Has each answer that `HOST_WHOSE_ANSWERS_ARE_HELD` begins from now on wait in the list this answers, for its end to be called. */
+function heldAnswers(): (() => void)[] {
+  const answers: (() => void)[] = [];
+  (globalThis as { heldAnswers?: (() => void)[] }).heldAnswers = answers;
+  return answers;
+}
+
+function answersAtOnce(): void {
+  delete (globalThis as { heldAnswers?: (() => void)[] }).heldAnswers;
+}
+
+function release(answers: (() => void)[], count = answers.length): void {
+  for (const end of answers.splice(0, count)) end();
+}
+
+/** What the entry's loads share: the host they hold, whether its front door was asked for and it is to be swapped, and what new requests wait for. */
+function sharedByEntry(): { held?: { isOutdated?: boolean; setup?: object; gate?: object; folders: Set<{ settled: boolean }> } } {
+  const name = Object.getOwnPropertySymbols(globalThis).find(({ description }) => description?.startsWith("spisor in-process "))!;
+  return (globalThis as unknown as Record<symbol, ReturnType<typeof sharedByEntry>>)[name]!;
+}
+
+/** When the entry said each time that it holds new requests back. */
+const heldBackAt: number[] = [];
+let toldHold = (): void => undefined;
+const write = process.stderr.write.bind(process.stderr) as (text: string) => boolean;
+process.stderr.write = ((text: string) => {
+  if (text.includes("holds new requests back")) {
+    heldBackAt.push(Date.now());
+    toldHold();
+  }
+  return write(text);
+}) as typeof process.stderr.write;
+
+/** Comes as the entry begins to hold new requests back, before the timer that ends the hold can. */
+function nextHold(): Promise<void> {
+  return new Promise((resolve) => (toldHold = resolve));
+}
+
+/** Asks for answers of which the last always runs until new requests are held back for the `nth` time. */
+async function overlappedUntilHeldBack(folder: Folder, answers: (() => void)[], nth: number): Promise<Promise<string>[]> {
+  const asked: Promise<string>[] = [];
+  while (heldBackAt.length < nth) {
+    const running = answers.length;
+    asked.push(folder.requested(OURS));
+    await until(() => answers.length > running || heldBackAt.length >= nth);
+    if (heldBackAt.length < nth) release(answers, running);
+    await pause(10);
+  }
+  return asked;
 }
 
 /** Has the replaced keeper, which looks for the file, say that a provider serves that did not. */
@@ -387,6 +433,16 @@ function pick(models: readonly Named[], before: boolean): void {
   mkdirSync(directory, { recursive: true });
   writeFileSync(join(directory, "model.json"), JSON.stringify({ recent: models.map((name) => ({ providerID: NAMED[name].providerID, modelID: NAMED[name].id })) }));
   if (before) utimesSync(join(directory, "model.json"), new Date(0), new Date(0));
+}
+
+/** Runs `scenario` in a process that nothing it waits for has to keep alive, as OpenCode's server is one. */
+async function whileAlive<Answer>(scenario: () => Promise<Answer>): Promise<Answer> {
+  const alive = setInterval(() => undefined, 1000);
+  try {
+    return await scenario();
+  } finally {
+    clearInterval(alive);
+  }
 }
 
 async function until(condition: () => boolean): Promise<void> {
@@ -431,16 +487,19 @@ const scenarios: Record<string, () => Promise<object>> = {
   },
   /** The cases `given`, each in a folder that was just loaded, in one server. */
   async cases() {
+    const cases = JSON.parse(given!) as Case[];
+    const keepsHost = cases.some(({ isLate }) => isLate) ? await Folder.of(await loaded()) : undefined;
     const answers = [];
     const modelOf = (name?: Named): ModelRef | undefined => (name === undefined ? undefined : NAMED[name]);
-    for (const { by, takes, configured, lastUsed, picked = [], pickedBefore = false, account, ofAgent, after = 0 } of JSON.parse(given!) as Case[]) {
+    for (const { by, takes, configured, lastUsed, picked = [], pickedBefore = false, account, ofAgent, isLate = false } of cases) {
       pick(picked, pickedBefore);
       const folder = Object.assign(await Folder.of(await loaded()), { configured: modelOf(configured), lastUsed: modelOf(lastUsed), account, ...(ofAgent === undefined ? {} : { agents: [{ id: "build", mode: "primary", model: modelOf(ofAgent) }] }) });
-      await pause(after);
+      if (isLate) await until(() => [...sharedByEntry().held!.folders].every(({ settled }) => settled));
       const { answer, milliseconds } = await timed(() => folder.askedBy(by, modelOf(takes)));
       answers.push({ ...answer, title: folder.title, milliseconds });
       await folder.unload();
     }
+    await keepsHost?.unload();
     return { answers };
   },
   /** The first prompts of sessions whose model the terminal took, each after the user configured another, and how often OpenCode built its model list for each. */
@@ -607,105 +666,116 @@ const scenarios: Record<string, () => Promise<object>> = {
     const stays = await Folder.of(await loaded(3));
     return { outcome: (await stays.asked(OURS)).outcome };
   },
-  /** Two folders whose host is asked for a swap with no answer running, and with one that is soon over. */
+  /** Two folders whose host is asked for a swap with no answer running, and with one that ends only after another folder was answered. */
   async swapped() {
-    answersTake(0);
     const [left, right] = await Promise.all([Folder.of(await loaded()), Folder.of(await loaded())]);
     const [first] = (await Promise.all([left.asked(OURS), right.asked(OURS)])).map(({ outcome }) => outcome);
     providerCame();
     await until(() => countedHosts().starts === 2);
     const atOnce = [await left.requested(OURS), await right.requested(OURS)];
-    answersTake(1000);
+    const answers = heldAnswers();
     const running = left.requested(OURS);
-    await pause(100);
-    answersTake(0);
+    await until(() => answers.length === 1);
+    answersAtOnce();
     providerCame();
-    await pause(400);
-    const meanwhile = await timed(() => right.requested(OURS));
+    await until(() => sharedByEntry().held!.isOutdated === true);
+    const meanwhile = await right.requested(OURS);
     const startsWhileRunning = countedHosts().starts;
+    release(answers);
     const ran = await running;
     await until(() => countedHosts().starts === 3);
     const after = await right.requested(OURS);
     await Promise.all([left.unload(), right.unload()]);
     return { first, atOnce, meanwhile, startsWhileRunning, ran, after };
   },
-  /** Answers that overlap without a pause, each begun as the one before is half over, while a swap is due. */
+  /** Answers of which one always runs while a swap is due, and one asked for once new requests are held back. */
   async overlapping() {
-    answersTake(400);
     const folder = await Folder.of(await loaded());
     await folder.asked(OURS);
-    const asked = [timed(() => folder.requested(OURS))];
-    await pause(100);
+    const answers = heldAnswers();
+    const running = folder.requested(OURS);
+    await until(() => answers.length === 1);
     providerCame();
-    while (countedHosts().starts === 1 && asked.length < 60) {
-      asked.push(timed(() => folder.requested(OURS)));
-      await pause(200);
-    }
-    const answers = await Promise.all(asked);
-    const after = await folder.requested(OURS);
+    const overlapped = await overlappedUntilHeldBack(folder, answers, 1);
+    const heldBack = folder.requested(OURS);
+    answersAtOnce();
+    release(answers);
+    const outcomes = await Promise.all([running, ...overlapped]);
+    const report = { first: outcomes[0], outcomes: [...new Set(outcomes)], heldBack: await heldBack, after: await folder.requested(OURS) };
     await folder.unload();
-    return { outcomes: [...new Set(answers.map(({ answer }) => answer))], longest: Math.max(...answers.map(({ milliseconds }) => milliseconds)), after };
+    return report;
   },
-  /** An answer longer than any hold, beside short ones each a moment after the other. */
+  /** An answer longer than the hold, one asked for as the hold begins, and others after it for longer than the next would take to come. */
   async long() {
     const folder = await Folder.of(await loaded());
-    answersTake(0);
     await folder.asked(OURS);
-    answersTake(6000);
-    const long = timed(() => folder.requested(OURS));
-    await pause(100);
-    answersTake(0);
+    const answers = heldAnswers();
+    const long = folder.requested(OURS);
+    await until(() => answers.length === 1);
+    answersAtOnce();
+    const hold = nextHold();
     providerCame();
-    const short: number[] = [];
-    let isOver = false;
-    void long.then(() => (isOver = true));
-    while (!isOver) {
-      short.push((await timed(() => folder.requested(OURS))).milliseconds);
-      await pause(50);
+    await hold;
+    const heldBack = await timed(() => folder.requested(OURS));
+    const later: string[] = [];
+    for (let nth = 0; nth < 5; nth++) {
+      await pause(200);
+      later.push(await folder.requested(OURS));
     }
+    const holds = heldBackAt.length;
+    release(answers);
+    const outcome = await long;
     await until(() => countedHosts().starts === 2);
     const after = await folder.requested(OURS);
     await folder.unload();
-    return { long: await long, waits: short.filter((milliseconds) => milliseconds > 500), after };
+    return { long: outcome, heldBack, later, holds, after };
   },
-  /** Three agents, each with one answer after the other, so long that a hold is over before those that run are. */
+  /** Answers of which one always runs, also through each hold but the third, and when each hold began. */
   async agents() {
-    answersTake(1500);
     const folder = await Folder.of(await loaded());
     await folder.asked(OURS);
-    const outcomes = new Set<string>();
-    const endAt = Date.now() + 12000;
-    const agent = async (delay: number): Promise<void> => {
-      await pause(delay);
-      while (Date.now() < endAt) outcomes.add(await folder.requested(OURS));
-    };
-    const agents = [agent(0), agent(500), agent(1000)];
-    await pause(1200);
+    const answers = heldAnswers();
+    const asked = [folder.requested(OURS)];
+    await until(() => answers.length === 1);
     providerCame();
-    await Promise.all(agents);
+    for (const hold of [1, 2]) {
+      asked.push(...(await overlappedUntilHeldBack(folder, answers, hold)));
+      await until(() => sharedByEntry().held!.gate === undefined);
+    }
+    asked.push(...(await overlappedUntilHeldBack(folder, answers, 3)));
+    const startsBefore = countedHosts().starts;
+    answersAtOnce();
+    release(answers);
+    const outcomes = [...new Set(await Promise.all(asked))];
     await until(() => countedHosts().starts === 2);
     const after = await folder.requested(OURS);
     await folder.unload();
-    return { outcomes: [...outcomes].sort(), after };
+    return { outcomes, startsBefore, after, heldBackAt };
   },
-  /** A request that waits as the host is swapped, long after its folder was loaded. */
+  /** A request that waits for a model as the host is swapped. */
   async waitingAtSwap() {
-    answersTake(0);
     const folder = await Folder.of(await loaded());
     const waited = folder.asked(OURS);
-    await until(() => countedHosts()?.starts === 1);
-    await pause(4000);
+    await until(() => sharedByEntry().held!.setup !== undefined);
+    await turn();
     providerCame();
-    return { ...(await Promise.race([waited, pause(20000).then(() => ({ milliseconds: 20000, outcome: "no answer" }))])) };
+    return { ...(await waited) };
+  },
+  /** A request that the host judges as it is swapped. */
+  async judgedAtSwap() {
+    const folder = await Folder.of(await loaded());
+    const waited = folder.asked(OURS);
+    await until(() => (countedHosts()?.judged ?? 0) > 0);
+    providerCame();
+    return { ...(await waited) };
   },
   /** A folder whose front door has not set up as the host is swapped. */
   async stuckAtSwap() {
-    answersTake(0);
     const folder = await Folder.of(await loaded());
-    await until(() => countedHosts()?.starts === 1);
-    await pause(500);
+    await until(() => sharedByEntry().held!.setup !== undefined);
+    const { held } = sharedByEntry();
     providerCame();
-    await pause(500);
+    await until(() => held!.isOutdated === true);
     const first = await folder.asked(OURS);
     await pause(4000);
     return { ...first, later: (await folder.asked(OURS)).outcome };
@@ -741,10 +811,11 @@ const scenarios: Record<string, () => Promise<object>> = {
   /** A folder that goes while a start is under way that is then refused. */
   async goneBeforeRefusal() {
     const folder = await Folder.of(await loaded());
-    await pause(200);
+    await until(() => countedHosts()?.starts === 1);
     await folder.unload();
-    await pause(2500);
-    return { keeper: readFileSync(`${given!}.log`, "utf8").trim().split("\n").at(-1) };
+    const lastOfKeeper = (): string | undefined => readFileSync(`${given!}.log`, "utf8").trim().split("\n").at(-1);
+    for (const latest = Date.now() + 60000; lastOfKeeper() !== "closed" && Date.now() < latest; ) await pause(20);
+    return { keeper: lastOfKeeper() };
   },
   /** A prompt, and another once a refused start may be tried again. */
   async askedTwice() {
@@ -753,24 +824,33 @@ const scenarios: Record<string, () => Promise<object>> = {
     await pause(4000);
     return { first, second: (await folder.asked(OURS)).outcome };
   },
+  /** A prompt while the keeper is not ready, and another once it was and had the host swapped. */
+  async askedOnceReady() {
+    const folder = await Folder.of(await loaded());
+    const first = (await folder.asked(OURS)).outcome;
+    writeFileSync(`${given!}.ready`, "");
+    await until(() => countedHosts().starts === 2);
+    return { first, second: (await folder.asked(OURS)).outcome };
+  },
   /** A folder that goes during a hold, and what then still keeps the process alive. */
   async heldAtUnload() {
-    answersTake(0);
+    const timers = (): number => process.getActiveResourcesInfo().filter((resource) => resource === "Timeout").length;
+    const before = timers();
     const folder = await Folder.of(await loaded());
     await folder.asked(OURS);
-    answersTake(2500);
+    const answers = heldAnswers();
     const running = folder.requested(OURS);
-    await pause(100);
+    await until(() => answers.length === 1);
     providerCame();
-    await pause(1500);
+    await until(() => heldBackAt.length === 1);
     await folder.unload();
+    release(answers);
     await running;
-    await pause(1500);
-    return { timers: process.getActiveResourcesInfo().filter((resource) => resource === "Timeout").length };
+    for (const latest = Date.now() + 30000; timers() > before && Date.now() < latest; ) await turn();
+    return { timers: timers() - before };
   },
   /** A folder whose keeper ends by itself, then unloads. */
   async kept() {
-    answersTake(0);
     const folder = await Folder.of(await loaded());
     const first = (await folder.asked(OURS)).outcome;
     writeFileSync(`${given!}.end`, "");
@@ -914,6 +994,6 @@ const scenarios: Record<string, () => Promise<object>> = {
   },
 };
 
-const report = { id: (await loaded()).id, ...(await scenarios[scenario]!()) };
+const report = { id: (await loaded()).id, ...(await whileAlive(scenarios[scenario]!)) };
 process.stdout.write(`${JSON.stringify({ ...report, hosts: countedHosts() })}\n`);
 process.exit(0);
