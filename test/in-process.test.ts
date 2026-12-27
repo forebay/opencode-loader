@@ -759,13 +759,13 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
       }, RUN_TIMEOUT_MILLISECONDS);
 
       it.each([
-        ["starts its host once that of an older version of the entry was stopped", 2000, "host 1", 1],
-        ["starts none beside that of an older version of the entry which still answers", 3600000, "the entry from before the update has not let go of its host", 0],
-      ])("%s", async (_what, milliseconds, outcome, starts) => {
+        ["starts its host once that of an older version of the entry was stopped", "leaves", "host 1", 1],
+        ["starts none beside that of an older version of the entry which still answers", "stays", "the entry from before the update has not let go of its host", 0],
+      ])("%s", async (_what, older, outcome, starts) => {
         restores.push(replacedInProcessEntry(home, () => HOST_BY_NUMBER("() => ({})")));
-        const report = await loaded<Asked>(process.execPath, [], ["updated", String(milliseconds)]);
+        const report = await loaded<Asked & { isStopped: boolean }>(process.execPath, [], ["updated", older]);
         expect(report.outcome).toContain(outcome);
-        expect(report.milliseconds).toBeGreaterThan(1800);
+        expect(report.isStopped).toBe(starts > 0);
         expect(report.hosts?.starts ?? 0).toBe(starts);
       }, RUN_TIMEOUT_MILLISECONDS);
 
