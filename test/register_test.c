@@ -95,6 +95,13 @@ static void the_desktop_app_is_not_taken_for_the_command_line(void) {
     char *app = runtime_joined(world.bin, "opencode" EXECUTABLE_ENDING);
     expect_no_start(&world, NULL, ONLY_THE_APP, "with the desktop app alone");
     expect_no_start(&world, NULL, app, "with the desktop app alone");
+#if defined(_WIN32)
+    write_in(world.bin, "opencode.cmd", "@exit /b 0\r\n");
+    expect_no_start(&world, NULL, CANNOT_START, "with a command line beside the desktop app");
+    char *script = runtime_joined(world.bin, "opencode.cmd");
+    CHECK(remove(script) == 0);
+    spisor_memory_release(script);
+#endif
     char *further = runtime_joined(world.base.root, "further");
     write_in(further, "readme", "");
     char *command = runtime_joined(further, "opencode" EXECUTABLE_ENDING);
