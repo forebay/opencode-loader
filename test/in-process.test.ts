@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { REPOSITORY } from "../scripts/library-build.ts";
 import { changedFiles, filesUnder, leakedFiles, realOpencodeFiles } from "../siblings/opencode-proxy/test/fixtures/real-home.js";
-import { homeWithEntry, installedLanguageHost, realPlaces, replacedInProcessEntry, replacedKeeper, setLoaderSetting, shortenedBound, storeModelMap, type Home } from "./home.js";
+import { homeWithEntry, installedLanguageHost, realPlaces, replacedInProcessEntry, replacedKeeper, setLoaderSetting, changedBound, storeModelMap, type Home } from "./home.js";
 import { bundledProvider, MODEL, PROVIDER, providerManifest, SERVED } from "./provider.js";
 import { userPathEntriesUnder } from "./user-path.js";
 
@@ -13,6 +13,8 @@ const RUN_TIMEOUT_MILLISECONDS = 240000;
 /** What a prompt nobody holds back takes at most, far below any bound of the entry. */
 const AT_ONCE_MILLISECONDS = 5000;
 const START_BOUND_MILLISECONDS = 8000;
+/** What OpenCode has, for a start whose test is about something else than how long it takes. */
+const WHOLE_START_BOUND_MILLISECONDS = 60000;
 const SETTLE_MILLISECONDS = 3000;
 const SETUP_TIMEOUT_MILLISECONDS = 300000;
 const DRIVER = "opencode-driver.mts";
@@ -392,8 +394,8 @@ beforeAll(async () => {
   realSpisorBefore = await filesUnder(realSpisorPlaces);
   home = await homeWithEntry(async (stage) => [{ manifest: providerManifest(), entry_source: await bundledProvider(join(stage, PROVIDER)), settings: {} }]);
   copyFileSync(join(REPOSITORY, "test", DRIVER), join(home.base, DRIVER));
-  shortenedBound(home, "START_BOUND_MILLISECONDS", START_BOUND_MILLISECONDS);
-  shortenedBound(home, "SETTLE_MILLISECONDS", SETTLE_MILLISECONDS);
+  changedBound(home, "START_BOUND_MILLISECONDS", START_BOUND_MILLISECONDS);
+  changedBound(home, "SETTLE_MILLISECONDS", SETTLE_MILLISECONDS);
 }, SETUP_TIMEOUT_MILLISECONDS);
 
 afterAll(async () => {
@@ -649,8 +651,8 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
     beforeEach(() => {
       rmSync(`${sign()}.log`, { force: true });
       restores = [replacedInProcessEntry(home, () => HOST_THAT_TAKES_ITS_TIME), replacedKeeper(home, keeper(sign()))];
-      shortenedBound(home, "QUIET_MILLISECONDS", 2000);
-      shortenedBound(home, "HOLD_MILLISECONDS", 1000);
+      changedBound(home, "QUIET_MILLISECONDS", 2000);
+      changedBound(home, "HOLD_MILLISECONDS", 1000);
     });
 
     afterEach(() => restores.reverse().forEach((restore) => restore()));
@@ -683,8 +685,8 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
     }, RUN_TIMEOUT_MILLISECONDS);
 
     it("holds new requests back less and less often while several agents leave no quiet moment, and cuts none", async () => {
-      shortenedBound(home, "QUIET_MILLISECONDS", 1000);
-      shortenedBound(home, "HOLD_MILLISECONDS", 500);
+      changedBound(home, "QUIET_MILLISECONDS", 1000);
+      changedBound(home, "HOLD_MILLISECONDS", 500);
       const report = await played<{ outcomes: string[]; after: string }>("agents");
       expect(report.outcomes).toContain("host 1");
       expect(report.after).toBe("host 2");
@@ -695,8 +697,8 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
     }, RUN_TIMEOUT_MILLISECONDS);
 
     it("leaves no timer that keeps the process alive once the folder went during a hold", async () => {
-      shortenedBound(home, "QUIET_MILLISECONDS", 500);
-      shortenedBound(home, "HOLD_MILLISECONDS", 20000);
+      changedBound(home, "QUIET_MILLISECONDS", 500);
+      changedBound(home, "HOLD_MILLISECONDS", 20000);
       const report = await played<{ timers: number }>("heldAtUnload");
       expect(report.stderr).toContain("holds new requests back");
       expect(report.timers).toBe(0);
@@ -710,7 +712,7 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
       }
 
       it("tells the reason to a request that waited for a model when the next host is refused", async () => {
-        shortenedBound(home, "SETTLE_MILLISECONDS", 20000);
+        changedBound(home, "SETTLE_MILLISECONDS", 20000);
         const report = await behaving<Asked>("waitingAtSwap", '(number) => ({ offers: false, start: () => { if (number > 1) throw new Error("no host today"); } })');
         expect(report.outcome).toContain("no host today");
         expect(report.milliseconds).toBeLessThan(8000);
@@ -722,13 +724,13 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
       }, RUN_TIMEOUT_MILLISECONDS);
 
       it("starts the next host though the front door of the one before never set up", async () => {
-        shortenedBound(home, "STOP_BOUND_MILLISECONDS", 2000);
+        changedBound(home, "STOP_BOUND_MILLISECONDS", 2000);
         const report = await behaving<Asked>("stuckAtSwap", "(number) => ({ setUp: () => (number === 1 ? new Promise(() => {}) : undefined) })");
         expect(report.outcome).toBe("host 2");
       }, RUN_TIMEOUT_MILLISECONDS);
 
       it("lets a front door that sets up after its host was stopped take nothing from the next", async () => {
-        shortenedBound(home, "STOP_BOUND_MILLISECONDS", 1000);
+        changedBound(home, "STOP_BOUND_MILLISECONDS", 1000);
         const report = await behaving<Asked & { later: string }>("stuckAtSwap", "(number) => ({ setUp: () => (number === 1 ? new Promise((resolve) => setTimeout(resolve, 4000)) : undefined) })");
         expect(report).toMatchObject({ outcome: "host 2", later: "host 2" });
       }, RUN_TIMEOUT_MILLISECONDS);
@@ -763,6 +765,7 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
         ["starts none beside that of an older version of the entry which still answers", "stays", "the entry from before the update has not let go of its host", 0],
       ])("%s", async (_what, older, outcome, starts) => {
         restores.push(replacedInProcessEntry(home, () => HOST_BY_NUMBER("() => ({})")));
+        if (older === "leaves") changedBound(home, "START_BOUND_MILLISECONDS", WHOLE_START_BOUND_MILLISECONDS);
         const report = await loaded<Asked & { isStopped: boolean }>(process.execPath, [], ["updated", older]);
         expect(report.outcome).toContain(outcome);
         expect(report.isStopped).toBe(starts > 0);
