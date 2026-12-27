@@ -89,11 +89,13 @@ function readLines(stream, heard) {
   });
 }
 
-/** Tells how many of the keeper's warnings were not shown, and has those that follow shown again. */
-function toldWithheld(keeper) {
+/** Tells how many of the keeper's warnings were not shown, and what the `last` said, and has those that follow shown again. */
+function toldWithheld(keeper, last) {
   const withheld = keeper.warnings - SHOWN_WARNINGS;
   keeper.warnings = 0;
-  if (withheld > 0) process.stderr.write(`${LOADER_ID}: ${withheld} more warnings came within a minute and are not shown\n`);
+  if (withheld <= 0) return;
+  const shown = last === undefined ? "" : ` but for the last\n${last.join("\n")}`;
+  process.stderr.write(`${LOADER_ID}: ${withheld} more warnings came within a minute and are not shown${shown}\n`);
 }
 
 function isWithheld(keeper) {
@@ -102,12 +104,14 @@ function isWithheld(keeper) {
   return keeper.warnings > SHOWN_WARNINGS;
 }
 
-/** Shows a line the keeper said, a fix with the warning before it, and keeps it for a refusal until the keeper is ready. */
+/** Shows a line the keeper said unless there were too many, a fix with the warning before it, and keeps the last warnings. */
 function saidByKeeper(keeper, line) {
-  if (!line.startsWith("fix: ")) keeper.isWithheld = isWithheld(keeper);
-  if (keeper.isWithheld) return;
-  if (!keeper.isReady) keeper.said.push(line);
-  process.stderr.write(`${line}\n`);
+  if (line.startsWith("fix: ") && keeper.said.length > 0) keeper.said.at(-1).push(line);
+  else {
+    keeper.isWithheld = isWithheld(keeper);
+    keeper.said = [...keeper.said, [line]].slice(-SHOWN_WARNINGS);
+  }
+  if (!keeper.isWithheld) process.stderr.write(`${line}\n`);
 }
 
 /**
@@ -119,12 +123,12 @@ function startedKeeper(isBehind = false) {
   const keeper = { said: [], warnings: 0, isWithheld: false, isReady: false, isClosed: false, isBehind };
   keeper.opened = new Promise((resolve) => {
     const ended = () => {
-      toldWithheld(keeper);
+      toldWithheld(keeper, keeper.said.at(-1));
       resolve();
       keeperEnded(keeper);
     };
     const unstartable = ({ message }) => {
-      keeper.said.push(`${BOOT} could not be started: ${message}`);
+      keeper.said.push([`${BOOT} could not be started: ${message}`]);
       setTimeout(ended, 0);
     };
     let child;
@@ -142,7 +146,6 @@ function startedKeeper(isBehind = false) {
       if (line !== "ready" && line !== "changed") return;
       if (keeper.isReady || keeper.isBehind) outdated();
       keeper.isReady = true;
-      keeper.said = [];
       resolve();
       leftAlone(keeper);
     });
@@ -593,7 +596,7 @@ function frontDoorContext(folder, context) {
 function toldRefusal(error, keeper) {
   const detail = error?.detail ?? error?.message ?? String(error);
   const fix = error !== null && typeof error === "object" && "fix" in error ? error.fix : REINSTALL_FIX;
-  const said = keeper === undefined || keeper.isReady ? [] : keeper.said.filter((line) => line !== detail);
+  const said = keeper === undefined || keeper.isReady ? [] : keeper.said.flat().filter((line) => line !== detail);
   const isFixed = fix === undefined || said.some((line) => line.startsWith("fix: "));
   const message = [`spisor did not start ${LOADER_ID}: ${detail}`, ...said, ...(isFixed ? [] : [`fix: ${fix}`])].join("\n");
   process.stderr.write(`${message}\n`);
