@@ -36,8 +36,9 @@ const HOLD_MILLISECONDS = 60000;
 /** How long after each end by itself within the span the keeper is started again, and no more after the last. */
 const KEEPER_PAUSES_MILLISECONDS = [2000, 8000, 8000];
 const KEEPER_SPAN_MILLISECONDS = 900000;
-/** How many different lines of a keeper are remembered, so that one it says again and again is shown once. */
-const KEEPER_LINES = 20;
+/** How many warnings of a keeper are shown within the span that begins with the first; of those after it the number. */
+const SHOWN_WARNINGS = 30;
+const WARNINGS_SPAN_MILLISECONDS = 60000;
 const REINSTALL_FIX = GIVEN.mendFix;
 /** How often the record is read again while another program holds it, 100 milliseconds apart. */
 const HELD_ATTEMPTS = 10;
@@ -88,15 +89,23 @@ function readLines(stream, heard) {
   });
 }
 
-/**
- * Shows a line the keeper said unless it is one of its last ones, and keeps it for a refusal until the keeper is ready.
- * A fix goes with the line before it, as two may have the same.
- */
+/** Tells how many of the keeper's warnings were not shown, and has those that follow shown again. */
+function toldWithheld(keeper) {
+  const withheld = keeper.warnings - SHOWN_WARNINGS;
+  keeper.warnings = 0;
+  if (withheld > 0) process.stderr.write(`${LOADER_ID}: ${withheld} more warnings came within a minute and are not shown\n`);
+}
+
+function isWithheld(keeper) {
+  if (keeper.warnings === 0) setTimeout(() => toldWithheld(keeper), WARNINGS_SPAN_MILLISECONDS).unref?.();
+  keeper.warnings += 1;
+  return keeper.warnings > SHOWN_WARNINGS;
+}
+
+/** Shows a line the keeper said, a fix with the warning before it, and keeps it for a refusal until the keeper is ready. */
 function saidByKeeper(keeper, line) {
-  const isFix = line.startsWith("fix: ");
-  if (!isFix) keeper.isSaidAgain = keeper.shown.includes(line);
-  if (keeper.isSaidAgain) return;
-  if (!isFix) keeper.shown = [...keeper.shown.slice(1 - KEEPER_LINES), line];
+  if (!line.startsWith("fix: ")) keeper.isWithheld = isWithheld(keeper);
+  if (keeper.isWithheld) return;
   if (!keeper.isReady) keeper.said.push(line);
   process.stderr.write(`${line}\n`);
 }
@@ -107,9 +116,10 @@ function saidByKeeper(keeper, line) {
  * `isBehind` a host started without waiting for it, so that its `ready` counts as `changed`.
  */
 function startedKeeper(isBehind = false) {
-  const keeper = { said: [], shown: [], isSaidAgain: false, isReady: false, isClosed: false, isBehind };
+  const keeper = { said: [], warnings: 0, isWithheld: false, isReady: false, isClosed: false, isBehind };
   keeper.opened = new Promise((resolve) => {
     const ended = () => {
+      toldWithheld(keeper);
       resolve();
       keeperEnded(keeper);
     };
