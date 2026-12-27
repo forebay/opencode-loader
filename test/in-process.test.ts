@@ -12,9 +12,10 @@ import { userPathEntriesUnder } from "./user-path.js";
 const RUN_TIMEOUT_MILLISECONDS = 240000;
 /** What a prompt nobody holds back takes at most, far below any bound of the entry. */
 const AT_ONCE_MILLISECONDS = 5000;
+/** What a start may take where a test waits that out. Everywhere else it has the whole bound of the entry. */
 const START_BOUND_MILLISECONDS = 8000;
-/** What OpenCode has, for a start whose test is about something else than how long it takes. */
-const WHOLE_START_BOUND_MILLISECONDS = 60000;
+/** For a bound of the entry that a test must not reach. */
+const UNREACHED_MILLISECONDS = 600000;
 const SETTLE_MILLISECONDS = 3000;
 const SETUP_TIMEOUT_MILLISECONDS = 300000;
 const DRIVER = "opencode-driver.mts";
@@ -201,15 +202,15 @@ const HOST_THAT_WAITS = `export async function startHost() {
 }
 `;
 
-/** A host whose answers take as long as the driver says, and which counts those a stop cut. */
-const HOST_THAT_TAKES_ITS_TIME = `export async function startHost() {
+/** A host whose answers end at once, or while the driver holds them as it says, and which counts those a stop cut. */
+const HOST_WHOSE_ANSWERS_ARE_HELD = `export async function startHost() {
   const hosts = (globalThis.countedHosts ??= { starts: 0, stops: 0, mostAtOnce: 0, cut: 0 });
   hosts.starts += 1;
   hosts.mostAtOnce = Math.max(hosts.mostAtOnce, hosts.starts - hosts.stops);
   const said = JSON.stringify({ content: [{ text: "host " + hosts.starts }] });
   const running = new Set();
   const answered = (event) => {
-    const done = new Promise((resolve) => setTimeout(resolve, globalThis.answerMilliseconds));
+    const done = new Promise((resolve) => globalThis.heldAnswers ? globalThis.heldAnswers.push(resolve) : resolve());
     running.add(done);
     void done.then(() => running.delete(done));
     event.response = new Response(new ReadableStream({ start: (reply) => void done.then(() => (reply.enqueue(new TextEncoder().encode(said)), reply.close())) }));
@@ -236,7 +237,7 @@ const HOST_THAT_TAKES_ITS_TIME = `export async function startHost() {
  * A host that says what its `number` tells of it: one with `offers` lists the model, and `setUp`, `isBare` and `start`
  * are run by the front door's setup, by its `isBare` and before the start answers. It ends by itself with `ended`.
  */
-const HOST_BY_NUMBER = (behaviour: string): string => `const hosts = (globalThis.countedHosts ??= { starts: 0, stops: 0, mostAtOnce: 0 });
+const HOST_BY_NUMBER = (behaviour: string): string => `const hosts = (globalThis.countedHosts ??= { starts: 0, stops: 0, mostAtOnce: 0, judged: 0 });
 const behaviour = ${behaviour};
 export async function startHost() {
   const number = (hosts.starts += 1);
@@ -256,23 +257,33 @@ export async function startHost() {
     hosts.stops += 1;
     stopped();
   };
-  return { ended, stop, service: () => Object.assign(frontDoor, { settled: () => undefined, isBare }) };
+  return { ended, stop, service: () => Object.assign(frontDoor, { settled: () => undefined, isBare: () => ((hosts.judged += 1), isBare()) }) };
 }
 `;
 
 /**
- * In the place of `spisor-host session`: says that it is ready, then that a provider came each time the file `sign`
- * is there, and ends as its input closes, or by itself once `sign`.end is there.
+ * In the place of `spisor-host session`: says that it is ready after `readyAfter` or once the file `sign`.ready is there,
+ * and that a provider came each time `sign` is there. It ends as its input closes, or by itself once `sign`.end is there.
+ *
+ * @implNote A file that Windows does not let go of yet is taken at the next look.
  */
 const keeper = (sign: string, readyAfter = 0): string => `import { appendFileSync, existsSync, rmSync } from "node:fs";
 const sign = ${JSON.stringify(sign)};
-const took = (path) => existsSync(path) && (rmSync(path), true);
+const took = (path) => {
+  try {
+    rmSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+};
 const end = (how) => (appendFileSync(sign + ".log", how + "\\n"), process.exit(0));
 appendFileSync(sign + ".log", "started " + process.argv.slice(2, 4).join(" ") + "\\n");
 process.stdin.on("end", () => end("closed")).resume();
 setTimeout(() => console.log("ready"), ${readyAfter});
 setInterval(() => {
   if (took(sign)) console.log("changed");
+  if (took(sign + ".ready")) console.log("ready");
   if (took(sign + ".end")) end("ended");
 }, 20);
 `;
@@ -394,7 +405,6 @@ beforeAll(async () => {
   realSpisorBefore = await contentsUnder(realSpisorPlaces);
   home = await homeWithEntry(async (stage) => [{ manifest: providerManifest(), entry_source: await bundledProvider(join(stage, PROVIDER)), settings: {} }]);
   copyFileSync(join(REPOSITORY, "test", DRIVER), join(home.base, DRIVER));
-  changedBound(home, "START_BOUND_MILLISECONDS", START_BOUND_MILLISECONDS);
   changedBound(home, "SETTLE_MILLISECONDS", SETTLE_MILLISECONDS);
 }, SETUP_TIMEOUT_MILLISECONDS);
 
@@ -487,7 +497,7 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
 
   it("has one sent long after the start go there too", async () => {
     const fromTheScreenAndRun = FIRST_PROMPTS.filter(([, given]) => !(given as { by: string }).by.startsWith("app"));
-    await expectCases(fromTheScreenAndRun.map(([what, given, outcome]) => [what, { ...given, after: LONG_AFTER_MILLISECONDS }, outcome]));
+    await expectCases(fromTheScreenAndRun.map(([what, given, outcome]) => [what, { ...given, isLate: true }, outcome]));
   }, RUN_TIMEOUT_MILLISECONDS);
 
   it("holds no model the user picked when the host does not come, and none goes to a vendor nobody chose", async () => {
@@ -579,7 +589,8 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
     ["fails", "sessionsFail"],
     ["never ends", "sessionsHang"],
   ])("stops a free model and no other when the check of who chose it %s", async (_what, broken) => {
-    const { free, own } = await loaded<{ free: Asked; own: Asked }>(process.execPath, [], ["unjudged", broken]);
+    const restore = changedBound(home, "START_BOUND_MILLISECONDS", START_BOUND_MILLISECONDS);
+    const { free, own } = await loaded<{ free: Asked; own: Asked }>(process.execPath, [], ["unjudged", broken]).finally(restore);
     for (const outcome of [free.outcome, free.title]) expect(outcome).toMatch(/^opencode-loader cannot tell whether you chose free\/f[^]*\nfix: choose a model/);
     expect(own).toMatchObject({ provider: "own", outcome: "sent" });
   }, RUN_TIMEOUT_MILLISECONDS);
@@ -650,10 +661,10 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
 
     beforeEach(() => {
       rmSync(`${sign()}.log`, { force: true });
-      restores = [replacedInProcessEntry(home, () => HOST_THAT_TAKES_ITS_TIME), replacedKeeper(home, keeper(sign()))];
+      restores = [replacedInProcessEntry(home, () => HOST_WHOSE_ANSWERS_ARE_HELD), replacedKeeper(home, keeper(sign()))];
       changedBound(home, "QUIET_MILLISECONDS", 2000);
       changedBound(home, "HOLD_MILLISECONDS", 1000);
-    });
+    }, SETUP_TIMEOUT_MILLISECONDS);
 
     afterEach(() => restores.reverse().forEach((restore) => restore()));
 
@@ -662,43 +673,43 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
     }
 
     it("swaps the host at once when no answer runs, and else as soon as the last one is over, for every folder", async () => {
+      changedBound(home, "QUIET_MILLISECONDS", UNREACHED_MILLISECONDS);
       const report = await played<Record<string, unknown>>("swapped");
-      expect(report).toMatchObject({ first: "host 1", atOnce: ["host 2", "host 2"], meanwhile: { answer: "host 2" }, startsWhileRunning: 2, ran: "host 2", after: "host 3" });
-      expect((report.meanwhile as { milliseconds: number }).milliseconds).toBeLessThan(500);
+      expect(report).toMatchObject({ first: "host 1", atOnce: ["host 2", "host 2"], meanwhile: "host 2", startsWhileRunning: 2, ran: "host 2", after: "host 3" });
       expect(report.hosts).toMatchObject({ starts: 3, stops: 3, mostAtOnce: 1, cut: 0 });
     }, RUN_TIMEOUT_MILLISECONDS);
 
     it("holds new requests back for a moment when answers overlap without a pause, and cuts none", async () => {
-      const report = await played<{ outcomes: string[]; longest: number; after: string }>("overlapping");
-      expect(report).toMatchObject({ outcomes: ["host 1", "host 2"], after: "host 2" });
-      expect(report.longest).toBeLessThan(2000);
-      expect(report.hosts).toMatchObject({ mostAtOnce: 1, cut: 0 });
-      expect(report.stderr).toContain("holds new requests back");
+      changedBound(home, "HOLD_MILLISECONDS", UNREACHED_MILLISECONDS);
+      const report = await played<{ first: string; outcomes: string[]; heldBack: string; after: string }>("overlapping");
+      expect(report).toMatchObject({ first: "host 1", heldBack: "host 2", after: "host 2" });
+      expect(report.hosts).toMatchObject({ starts: 2, mostAtOnce: 1, cut: 0 });
     }, RUN_TIMEOUT_MILLISECONDS);
 
     it("has others wait once and no longer than the hold for an answer that takes longer, then swaps after it", async () => {
-      const report = await played<{ long: { answer: string }; waits: number[]; after: string }>("long");
-      expect(report).toMatchObject({ long: { answer: "host 1" }, after: "host 2" });
-      expect(report.waits).toHaveLength(1);
-      expect(report.waits[0]).toBeLessThan(1500);
+      changedBound(home, "QUIET_MILLISECONDS", 300);
+      const report = await played<{ heldBack: { milliseconds: number } }>("long");
+      expect(report).toMatchObject({ long: "host 1", heldBack: { answer: "host 1" }, later: Array(5).fill("host 1"), holds: 1, after: "host 2" });
+      expect(report.heldBack.milliseconds).toBeGreaterThan(500);
       expect(report.hosts).toMatchObject({ starts: 2, stops: 2, mostAtOnce: 1, cut: 0 });
     }, RUN_TIMEOUT_MILLISECONDS);
 
     it("holds new requests back less and less often while several agents leave no quiet moment, and cuts none", async () => {
-      changedBound(home, "QUIET_MILLISECONDS", 1000);
-      changedBound(home, "HOLD_MILLISECONDS", 500);
-      const report = await played<{ outcomes: string[]; after: string }>("agents");
+      const quiet = 300;
+      changedBound(home, "QUIET_MILLISECONDS", quiet);
+      changedBound(home, "HOLD_MILLISECONDS", 300);
+      const report = await played<{ outcomes: string[]; heldBackAt: number[] }>("agents");
+      expect(report).toMatchObject({ startsBefore: 1, after: "host 2" });
       expect(report.outcomes).toContain("host 1");
-      expect(report.after).toBe("host 2");
-      const holds = report.stderr.split("holds new requests back").length - 1;
-      expect(holds).toBeGreaterThan(0);
-      expect(holds).toBeLessThanOrEqual(3);
+      const [first, second, third] = report.heldBackAt as [number, number, number];
+      expect(second - first).toBeGreaterThan(2 * quiet);
+      expect(third - second).toBeGreaterThan(4 * quiet);
       expect(report.hosts).toMatchObject({ mostAtOnce: 1, cut: 0 });
     }, RUN_TIMEOUT_MILLISECONDS);
 
     it("leaves no timer that keeps the process alive once the folder went during a hold", async () => {
       changedBound(home, "QUIET_MILLISECONDS", 500);
-      changedBound(home, "HOLD_MILLISECONDS", 20000);
+      changedBound(home, "HOLD_MILLISECONDS", UNREACHED_MILLISECONDS);
       const report = await played<{ timers: number }>("heldAtUnload");
       expect(report.stderr).toContain("holds new requests back");
       expect(report.timers).toBe(0);
@@ -712,14 +723,13 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
       }
 
       it("tells the reason to a request that waited for a model when the next host is refused", async () => {
-        changedBound(home, "SETTLE_MILLISECONDS", 20000);
+        changedBound(home, "SETTLE_MILLISECONDS", UNREACHED_MILLISECONDS);
         const report = await behaving<Asked>("waitingAtSwap", '(number) => ({ offers: false, start: () => { if (number > 1) throw new Error("no host today"); } })');
         expect(report.outcome).toContain("no host today");
-        expect(report.milliseconds).toBeLessThan(8000);
       }, RUN_TIMEOUT_MILLISECONDS);
 
       it("has the next host answer a request whose own was stopped while it was judged", async () => {
-        const report = await behaving<Asked>("waitingAtSwap", '(number, isStopped) => ({ offers: number > 1, isBare: () => isStopped.then(() => { throw new Error("the host stopped"); }) })');
+        const report = await behaving<Asked>("judgedAtSwap", '(number, isStopped) => ({ offers: number > 1, isBare: () => isStopped.then(() => { throw new Error("the host stopped"); }) })');
         expect(report.outcome).toBe("host 2");
       }, RUN_TIMEOUT_MILLISECONDS);
 
@@ -736,7 +746,7 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
       }, RUN_TIMEOUT_MILLISECONDS);
 
       it("has the next host answer a request whose own was stopped and never judged it", async () => {
-        const report = await behaving<Asked>("waitingAtSwap", "(number) => ({ offers: number > 1, isBare: () => new Promise(() => {}) })");
+        const report = await behaving<Asked>("judgedAtSwap", "(number) => ({ offers: number > 1, isBare: () => new Promise(() => {}) })");
         expect(report.outcome).toBe("host 2");
       }, RUN_TIMEOUT_MILLISECONDS);
 
@@ -755,6 +765,7 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
         const endsAtFirst = 'if (!existsSync(sign + ".log")) {\n  appendFileSync(sign + ".log", "first\\n");\n  process.exit(1);\n}\n';
         restores.pop()!();
         restores.push(replacedKeeper(home, keeper(sign(), 2000).replace("const took", `${endsAtFirst}const took`)));
+        changedBound(home, "START_BOUND_MILLISECONDS", 3 * START_BOUND_MILLISECONDS);
         const report = await behaving<{ second: string }>("askedTwice", "(number) => ({ start: () => (number === 1 ? new Promise(() => {}) : undefined) })");
         expect(report.second).toBe("host 2");
         expect(report.stderr).not.toContain("goes on without the providers");
@@ -765,7 +776,7 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
         ["starts none beside that of an older version of the entry which still answers", "stays", "the entry from before the update has not let go of its host", 0],
       ])("%s", async (_what, older, outcome, starts) => {
         restores.push(replacedInProcessEntry(home, () => HOST_BY_NUMBER("() => ({})")));
-        if (older === "leaves") changedBound(home, "START_BOUND_MILLISECONDS", WHOLE_START_BOUND_MILLISECONDS);
+        if (older === "stays") changedBound(home, "START_BOUND_MILLISECONDS", START_BOUND_MILLISECONDS);
         const report = await loaded<Asked & { isStopped: boolean }>(process.execPath, [], ["updated", older]);
         expect(report.outcome).toContain(outcome);
         expect(report.isStopped).toBe(starts > 0);
@@ -773,6 +784,7 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
       }, RUN_TIMEOUT_MILLISECONDS);
 
       it("starts no host beside one whose start takes longer than it may", async () => {
+        changedBound(home, "START_BOUND_MILLISECONDS", START_BOUND_MILLISECONDS);
         const report = await behaving<{ first: string; second: string }>("askedTwice", "(number) => ({ start: () => (number === 1 ? new Promise((resolve) => setTimeout(resolve, 13000)) : undefined) })");
         expect(report).toMatchObject({ first: expect.stringContaining("the host did not start within 8 seconds") as string, second: "host 2" });
         expect(report.hosts).toMatchObject({ mostAtOnce: 1 });
@@ -784,12 +796,13 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
       }, RUN_TIMEOUT_MILLISECONDS);
 
       it.each([
-        ["never ready", 3600000, "host 1", 1],
-        ["ready later", START_BOUND_MILLISECONDS - 1000, "host 2", 2],
-      ])("starts the host without a keeper that is %s, and another once it is", async (_what, readyAfter, second, starts) => {
+        ["never ready", "askedTwice", "host 1", 1],
+        ["ready later", "askedOnceReady", "host 2", 2],
+      ])("starts the host without a keeper that is %s, and another once it is", async (_what, scenario, second, starts) => {
         restores.pop()!();
-        restores.push(replacedKeeper(home, keeper(sign(), readyAfter)));
-        const report = await behaving("askedTwice", "() => ({})");
+        restores.push(replacedKeeper(home, keeper(sign(), UNREACHED_MILLISECONDS)));
+        changedBound(home, "START_BOUND_MILLISECONDS", START_BOUND_MILLISECONDS);
+        const report = await behaving(scenario, "() => ({})");
         expect(report).toMatchObject({ first: "host 1", second, hosts: { starts, mostAtOnce: 1 } });
       }, RUN_TIMEOUT_MILLISECONDS);
 
@@ -1040,18 +1053,18 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
   }, RUN_TIMEOUT_MILLISECONDS);
 
   it("tells of a start and of a front door that never answer after the bound, holding up nothing else, and serves once a later start does", async () => {
-    const restore = replacedInProcessEntry(home, hangingStart);
+    const restores = [replacedInProcessEntry(home, hangingStart), changedBound(home, "START_BOUND_MILLISECONDS", 2 * START_BOUND_MILLISECONDS)];
     try {
       const { outcomes } = await loaded<{ outcomes: { own: number; milliseconds: number; outcome: string }[] }>(process.execPath, [], ["again", "3"]);
       expect(outcomes.map(({ outcome }) => outcome)).toEqual([
-        expect.stringContaining("the host did not start within 8 seconds"),
-        expect.stringContaining("opencode-proxy did not set up within 8 seconds"),
+        expect.stringContaining("the host did not start within 16 seconds"),
+        expect.stringContaining("opencode-proxy did not set up within 16 seconds"),
         SERVED,
       ]);
-      expect(outcomes[0]!.milliseconds).toBeGreaterThan(START_BOUND_MILLISECONDS / 2);
+      expect(outcomes[0]!.milliseconds).toBeGreaterThan(START_BOUND_MILLISECONDS);
       for (const { own } of outcomes) expect(own).toBeLessThan(AT_ONCE_MILLISECONDS);
     } finally {
-      restore();
+      restores.forEach((restore) => restore());
     }
   }, RUN_TIMEOUT_MILLISECONDS);
 });
