@@ -386,6 +386,7 @@ const THEIRS_FROM_THE_APP: NamedCase[] = ["app 2.5.1", "app 2.6.6", "app 2.5.1's
 function comeTo({ provider, outcome }: { provider: string; outcome: string }): string {
   if (/^OpenCode took \S+ by itself/.test(outcome)) return "refused";
   if (outcome === SERVED) return `${provider}, served`;
+  if (outcome.includes("offers claude-gone")) return `${provider}, gone`;
   return `${provider}, ${outcome.includes("no host today") ? "no host today" : outcome}`;
 }
 
@@ -498,6 +499,39 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
   it("has one sent long after the start go there too", async () => {
     const fromTheScreenAndRun = FIRST_PROMPTS.filter(([, given]) => !(given as { by: string }).by.startsWith("app"));
     await expectCases(fromTheScreenAndRun.map(([what, given, outcome]) => [what, { ...given, isLate: true }, outcome]));
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  /** First prompts meant for a model of ours that no provider offers any more, wherever it was chosen. */
+  const PROMPTS_FOR_A_GONE_MODEL: NamedCase[] = [
+    ["configured, the terminal taking a free one", { by: "terminal", takes: "free", configured: "ours gone" }, "forebay, gone"],
+    ["configured, the terminal taking the user's", { by: "terminal", takes: "own", configured: "ours gone" }, "forebay, gone"],
+    ["configured, none named to run", { by: "run", configured: "ours gone" }, "forebay, gone"],
+    ["configured, one that is offered used last", { by: "run", configured: "ours gone", lastUsed: "ours" }, "forebay, gone"],
+    ["used last", { by: "run", lastUsed: "ours gone" }, "forebay, gone"],
+    ["the session's own, from the terminal", { by: "terminal", takes: "ours gone", configured: "ours" }, "forebay, gone"],
+    ["the session's own, from the app", { by: "app 2.6.6", takes: "ours gone", configured: "own" }, "forebay, gone"],
+    ["named to run", { by: "run", takes: "ours gone", configured: "own" }, "forebay, gone"],
+    ["picked before, the terminal taking a free one", { by: "terminal", takes: "free", picked: ["ours gone"], pickedBefore: true }, "forebay, gone"],
+    ["the agent's", { by: "run", ofAgent: "ours gone", configured: "own" }, "forebay, gone"],
+    ["the agent's, the terminal taking the user's", { by: "terminal", takes: "own", ofAgent: "ours gone" }, "forebay, gone"],
+    ["configured, the app naming a free one", { by: "app 2.6.6", takes: "free", configured: "ours gone" }, "refused"],
+  ];
+
+  it.each([["while the host starts", false], ["long after the start", true]])("lets no other model answer for one of ours that is gone, %s", async (_when, isLate) => {
+    await expectCases(PROMPTS_FOR_A_GONE_MODEL.map(([what, given, outcome]) => [what, { ...given, isLate }, outcome]));
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it.each<[string, object]>([
+    ["configured", { by: "terminal", takes: "free", configured: "ours" }],
+    ["used last", { by: "run", lastUsed: "ours" }],
+    ["the agent's", { by: "run", ofAgent: "ours" }],
+  ])("takes a model of ours for no gone one at a start that never listed it: %s", async (what, given) => {
+    const restore = replacedInProcessEntry(home, startAfterASecond);
+    try {
+      await expectCases([[what, given, "forebay, served"]]);
+    } finally {
+      restore();
+    }
   }, RUN_TIMEOUT_MILLISECONDS);
 
   it("holds no model the user picked when the host does not come, and none goes to a vendor nobody chose", async () => {
