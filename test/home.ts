@@ -1,10 +1,13 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { bundlePlugin } from "@weivel/typescript/bundle";
 import type { BoundDefinition } from "@weivel/typescript/host";
 import { describedLibrary } from "@weivel/typescript/testing";
+import { filesUnder } from "../siblings/opencode-proxy/test/fixtures/real-home.js";
 import {
   ENTRY_FILE,
   FOREBAY_LIBRARY,
@@ -227,6 +230,17 @@ export function replacedInProcessEntry(home: Home, source: (original: string) =>
   writeFileSync(join(bundle, "replaced.mjs"), source(manifest.inProcessEntry));
   writeFileSync(path, JSON.stringify({ ...manifest, inProcessEntry: "replaced.mjs" }));
   return () => writeFileSync(path, text);
+}
+
+/** Every file under `folders` with a digest of what it holds, since the user's own programs write some again unchanged. */
+export async function contentsUnder(folders: readonly string[]): Promise<Map<string, string>> {
+  const files = await filesUnder(folders);
+  const digests = [...files].map(async ([path, kind]): Promise<[string, string]> => {
+    if (kind === "folder") return [path, kind];
+    const bytes = await readFile(path).catch(() => undefined);
+    return [path, bytes === undefined ? "unreadable" : createHash("sha256").update(bytes).digest("hex")];
+  });
+  return new Map(await Promise.all(digests));
 }
 
 /** The real places and secrets file a host given `environment` and no home resolves, as runtime's places answer them. */
