@@ -302,6 +302,7 @@ static void what_a_layer_warns_of_goes_to_the_errors(void) {
     expect_end(&keeper, 0, "ready\n", "with layers that warn");
     expect_contains(keeper.run.err, "a layer warns as it opens", "from the thread that opens");
     expect_contains(keeper.run.err, "a layer warns while it runs", "from the thread that watches");
+    expect_contains(keeper.run.err, "\nfix: look at the layer", "what mends it, on a line of its own");
     finish_keeper(&keeper);
 }
 

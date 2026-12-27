@@ -9,7 +9,7 @@ static int say_earlier_files(spisor_program *program, const char *home) {
     int out_of_memory = 0;
     char *said = opencode_earlier_files(home, &out_of_memory);
     if (said != NULL) {
-        spisor_program_say(program, said);
+        spisor_program_say(program, said, NULL);
     }
     spisor_memory_release(said);
     return !out_of_memory;

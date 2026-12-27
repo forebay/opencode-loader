@@ -21,13 +21,13 @@ typedef enum opencode_opening { OPENCODE_OPENED, OPENCODE_STOPPED, OPENCODE_REFU
 
 /**
  * What the layers ask and tell, with the context given back, both from any thread until they are closed. asks_to_stop
- * says whether such a wait is to end now; it is asked at least every 100 ms and only reads. say gets each line a layer
- * warns with.
+ * says whether such a wait is to end now; it is asked at least every 100 ms and only reads. say gets what a layer warns
+ * of and what the user can do about it, NULL for nothing, each without a line end.
  */
 typedef struct opencode_listener {
     void *context;
     int (*asks_to_stop)(void *context, opencode_wait wait);
-    void (*say)(void *context, const char *text);
+    void (*say)(void *context, const char *text, const char *fix);
 } opencode_listener;
 
 /**

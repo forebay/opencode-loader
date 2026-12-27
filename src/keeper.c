@@ -81,8 +81,8 @@ static int asks_to_stop(void *context, opencode_wait wait) {
 }
 
 /** Says what a layer warns of on standard error, which OpenCode's entry passes on. */
-static void say(void *program, const char *text) {
-    spisor_program_say(program, text);
+static void say(void *program, const char *text, const char *fix) {
+    spisor_program_say(program, text, fix);
 }
 
 /** Whether now has a layer that known has not, or has in another run. */
