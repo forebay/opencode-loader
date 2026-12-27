@@ -83,18 +83,21 @@ static int has_a_mark(const char *program, int *out_of_memory) {
 
 #if defined(_WIN32)
 
-/** @implNote No installer of OpenCode makes a link on Windows. */
+static int is_script(const char *program) {
+    const char *ending = strrchr(last_name(program), '.');
+    return ending != NULL && (_stricmp(ending, ".cmd") == 0 || _stricmp(ending, ".bat") == 0);
+}
+
+/** @implNote No installer of OpenCode makes a link on Windows, but npm writes a script, which may lie beside the app. */
 int opencode_is_desktop_app(const char *program, int *out_of_memory) {
-    return has_a_mark(program, out_of_memory);
+    *out_of_memory = 0;
+    return !is_script(program) && has_a_mark(program, out_of_memory);
 }
 
 #else
 
 int opencode_is_desktop_app(const char *program, int *out_of_memory) {
     char resolved[PATH_MAX];
-    if (has_a_mark(program, out_of_memory) || *out_of_memory) {
-        return !*out_of_memory;
-    }
     if (realpath(program, resolved) == NULL) {
         *out_of_memory = errno == ENOMEM;
         return 0;
