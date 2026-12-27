@@ -77,7 +77,7 @@ static void await_a_stop(const opencode_layers *layers) {
 
 static void warn_from_the_watch(void *argument) {
     const opencode_layers *layers = argument;
-    layers->listener.say(layers->listener.context, "a layer warns while it runs");
+    layers->listener.say(layers->listener.context, "a layer warns while it runs", "look at the layer");
 }
 
 static opencode_opening leave_with(opencode_layers *layers, opencode_opening answer, cJSON **refusal) {
@@ -101,7 +101,7 @@ opencode_opening opencode_open_layers(spisor_program *program, const opencode_li
     if (how != 0) {
         return leave_with(made, how == 'w' ? OPENCODE_STOPPED : OPENCODE_REFUSED, refusal);
     }
-    listener->say(listener->context, "a layer warns as it opens");
+    listener->say(listener->context, "a layer warns as it opens", NULL);
     note(made, "opened");
     *layers = made;
     return runtime_thread_start(&made->watch, warn_from_the_watch, made) ? OPENCODE_OPENED
