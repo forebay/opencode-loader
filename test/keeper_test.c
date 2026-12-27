@@ -16,19 +16,20 @@
 #define ID_SIZE 32
 
 #if defined(_WIN32)
-typedef HANDLE held_input;
+typedef HANDLE held_end;
 #else
-typedef int held_input;
+typedef int held_end;
 #endif
 
 static const char *own_path;
 
-/** A keeper, what it is kept for and the end of its input that OpenCode holds. */
+/** A keeper, what it is kept for and the end of its input that OpenCode holds. Its output is a file unless named. */
 typedef struct kept {
     host_world world;
     child_process application;
-    held_input input;
+    held_end input;
     char input_path[1200];
+    char output_path[1200];
     program run;
 } kept;
 
@@ -43,6 +44,18 @@ static void hold_input(kept *keeper, const char *label) {
 
 static void end_input(kept *keeper) {
     CloseHandle(keeper->input);
+}
+
+/** Has the keeper write into a pipe that this process reads. */
+static held_end hold_output(kept *keeper) {
+    snprintf(keeper->output_path, sizeof keeper->output_path, "%s-output", keeper->input_path);
+    held_end output = CreateNamedPipeA(keeper->output_path, PIPE_ACCESS_INBOUND, PIPE_TYPE_BYTE, 1, 0, 4096, 0, NULL);
+    CHECK(output != INVALID_HANDLE_VALUE);
+    return output;
+}
+
+static void drop_output(held_end output) {
+    CloseHandle(output);
 }
 
 /** Ctrl+C as a terminal sends it, which this process has to share the console of the keeper for. */
@@ -72,6 +85,19 @@ static void hold_input(kept *keeper, const char *label) {
 
 static void end_input(kept *keeper) {
     close(keeper->input);
+}
+
+/** Has the keeper write into a pipe that this process reads. */
+static held_end hold_output(kept *keeper) {
+    snprintf(keeper->output_path, sizeof keeper->output_path, "%s-output", keeper->input_path);
+    CHECK(mkfifo(keeper->output_path, 0600) == 0);
+    held_end output = open(keeper->output_path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    CHECK(output >= 0);
+    return output;
+}
+
+static void drop_output(held_end output) {
+    close(output);
 }
 
 static void interrupt_keeper(const kept *keeper) {
@@ -129,6 +155,9 @@ static void start_with_input(kept *keeper, const char *const *arguments, const c
     snprintf(label, sizeof label, "run-%d", ++world->runs);
     prepare_program(&keeper->run, world->streams, label);
     snprintf(keeper->run.in_path, sizeof keeper->run.in_path, "%s", input);
+    if (keeper->output_path[0] != 0) {
+        snprintf(keeper->run.out_path, sizeof keeper->run.out_path, "%s", keeper->output_path);
+    }
     char *starter = starter_path_of(world);
     cJSON *list = strings_of(arguments);
     cJSON *environment = world_environment(world);
@@ -315,6 +344,24 @@ static void a_signal_ends_it_and_waits_for_no_layer(void) {
     finish_keeper(&keeper);
 }
 
+static void it_holds_on_when_nobody_reads_it(void) {
+    kept keeper;
+    prepare_keeper(&keeper, "unread", KEEPING_LOADER_PATH);
+    held_end output = hold_output(&keeper);
+    start_keeper(&keeper);
+    await_a_look(&keeper, "before its reader goes");
+    drop_output(output);
+    tell(&keeper, "serving", "{\"one\": 1}");
+    await_a_look(&keeper, "with a change nobody reads");
+    await_a_look(&keeper, "after a change nobody reads");
+    expect_held(&keeper, "", "while nobody reads it");
+    end_input(&keeper);
+    CHECK(program_wait(&keeper.run, START_TIMEOUT));
+    CHECK(keeper.run.exit_code == 0);
+    expect_held(&keeper, "left in their time\n", "with its input, unread");
+    finish_keeper(&keeper);
+}
+
 /** The end of the input asks the wait that opens for its end and leaves a layer that leaves its time. */
 static void its_input_ends_an_opening_and_no_leaving(void) {
     kept keeper;
@@ -448,6 +495,7 @@ int main(int count, char **arguments) {
         CASE(it_says_what_serves_anew_and_what_serves_elsewhere),
         CASE(it_ends_with_opencode),
         CASE(a_signal_ends_it_and_waits_for_no_layer),
+        CASE(it_holds_on_when_nobody_reads_it),
         CASE(its_input_ends_an_opening_and_no_leaving),
         CASE(a_signal_ends_an_opening_and_a_leaving),
         CASE(a_signal_ends_a_leaving_its_input_began),
