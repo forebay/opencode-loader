@@ -254,6 +254,20 @@ static void a_link_to_the_desktop_app_is_known(void) {
     spisor_memory_release(program);
     spisor_memory_release(root);
 }
+
+static void a_link_is_judged_by_its_target_alone(void) {
+    char *root = path_in(SCRATCH_PATH, "linked");
+    char *program = path_in(root, "cli/opencode");
+    char *link = path_in(root, "usr/bin/opencode");
+    write_at(root, "cli/opencode");
+    write_at(root, "usr/bin/readme");
+    write_at(root, "usr/share/opencode/apparmor-profile");
+    CHECK(symlink(program, link) == 0 || errno == EEXIST);
+    expect_app(link, 0, "a link to the command line where the desktop app has its own");
+    spisor_memory_release(link);
+    spisor_memory_release(program);
+    spisor_memory_release(root);
+}
 #endif
 
 /** One call under a failing allocator: 1 when it answered, 0 when it said that memory ran out. */
@@ -338,6 +352,7 @@ int main(void) {
     the_desktop_app_is_known_by_what_lies_beside_it();
 #if !defined(_WIN32)
     a_link_to_the_desktop_app_is_known();
+    a_link_is_judged_by_its_target_alone();
 #endif
     memory_that_runs_out_is_told();
     return check_summary("home_test");
