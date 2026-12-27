@@ -232,15 +232,17 @@ export function replacedInProcessEntry(home: Home, source: (original: string) =>
   return () => writeFileSync(path, text);
 }
 
+async function digestOf(path: string): Promise<string> {
+  const bytes = await readFile(path).catch(() => undefined);
+  return bytes === undefined ? "unreadable" : createHash("sha256").update(bytes).digest("hex");
+}
+
 /** Every file under `folders` with a digest of what it holds, since the user's own programs write some again unchanged. */
 export async function contentsUnder(folders: readonly string[]): Promise<Map<string, string>> {
   const files = await filesUnder(folders);
-  const digests = [...files].map(async ([path, kind]): Promise<[string, string]> => {
-    if (kind === "folder") return [path, kind];
-    const bytes = await readFile(path).catch(() => undefined);
-    return [path, bytes === undefined ? "unreadable" : createHash("sha256").update(bytes).digest("hex")];
-  });
-  return new Map(await Promise.all(digests));
+  const digests = new Map<string, string>();
+  for (const [path, kind] of files) digests.set(path, kind === "folder" ? kind : await digestOf(path));
+  return digests;
 }
 
 /** The real places and secrets file a host given `environment` and no home resolves, as runtime's places answer them. */
