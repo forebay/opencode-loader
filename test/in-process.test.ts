@@ -797,12 +797,22 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
       }, RUN_TIMEOUT_MILLISECONDS);
     });
 
-    it("shows once what a keeper says again and again, with the fix of each", async () => {
-      const warns = 'setInterval(() => console.error("numbers-provider is slow\\nfix: wait\\nwords-provider is slow\\nfix: wait"), 20);\nconst took';
+    /** What was shown of the lines that `pattern` finds, with a keeper that says `lines` at once, the first one alone. */
+    async function shownOf(lines: string[], pattern: RegExp): Promise<string[]> {
+      const says = `if (!existsSync(sign + ".log")) console.error(${JSON.stringify(lines.join("\n"))});\nconst took`;
       restores.pop()!();
-      restores.push(replacedKeeper(home, keeper(sign()).replace("const took", warns)));
-      const { stderr } = await played<{ stderr: string }>("swapped");
-      expect(stderr.match(/^(numbers-provider is slow|words-provider is slow|fix: wait)$/gm)).toEqual(["numbers-provider is slow", "fix: wait", "words-provider is slow", "fix: wait"]);
+      restores.push(replacedKeeper(home, keeper(sign()).replace("const took", () => says)));
+      return (await played<{ stderr: string }>("kept")).stderr.split(/\r?\n/).filter((line) => pattern.test(line));
+    }
+
+    it("shows each warning of a keeper with its fix, one that comes again too", async () => {
+      const said = ["numbers-provider is away", "fix: wait", "numbers-provider is back", "numbers-provider is away", "fix: wait", "numbers-provider is back", "numbers-provider is away", "fix: sign in again", "words-provider is away", "fix: sign in again"];
+      expect(await shownOf(said, /-provider is|^fix: (wait|sign in again)$/)).toEqual(said);
+    }, RUN_TIMEOUT_MILLISECONDS);
+
+    it("shows the first warnings of a flood and tells how many more there were", async () => {
+      const said = Array.from({ length: 1000 }, (_, number) => [`numbers-provider ended as process ${number}`, `fix: look at ${number}`]).flat();
+      expect(await shownOf(said, /ended as process|^fix: look at|not shown/)).toEqual([...said.slice(0, 60), "opencode-loader: 970 more warnings came within a minute and are not shown"]);
     }, RUN_TIMEOUT_MILLISECONDS);
 
     it("starts another keeper for one that ended by itself, and closes it with the last folder", async () => {
