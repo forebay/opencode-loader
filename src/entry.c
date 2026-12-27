@@ -8,7 +8,6 @@
 #include "opencode.h"
 #include "program/cache_files.h"
 #include "spisor/allocation.h"
-#include "src/text_builder.h"
 
 /** Adds text, which it frees, to given as name; 0 when text is NULL or memory runs out. */
 static int give(cJSON *given, const char *name, char *text) {

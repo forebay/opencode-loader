@@ -6,7 +6,6 @@
 #include "others.h"
 #include "spisor/allocation.h"
 #include "spisor/file.h"
-#include "src/text_builder.h"
 
 const spisor_program_home_place OPENCODE_HOME_PLACES[OPENCODE_HOME_PLACE_COUNT] = {
     {LOADER_HOME_VARIABLE, NULL, 0},
