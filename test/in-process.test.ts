@@ -797,6 +797,14 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
       }, RUN_TIMEOUT_MILLISECONDS);
     });
 
+    it("shows once what a keeper says again and again, with the fix of each", async () => {
+      const warns = 'setInterval(() => console.error("numbers-provider is slow\\nfix: wait\\nwords-provider is slow\\nfix: wait"), 20);\nconst took';
+      restores.pop()!();
+      restores.push(replacedKeeper(home, keeper(sign()).replace("const took", warns)));
+      const { stderr } = await played<{ stderr: string }>("swapped");
+      expect(stderr.match(/^(numbers-provider is slow|words-provider is slow|fix: wait)$/gm)).toEqual(["numbers-provider is slow", "fix: wait", "words-provider is slow", "fix: wait"]);
+    }, RUN_TIMEOUT_MILLISECONDS);
+
     it("starts another keeper for one that ended by itself, and closes it with the last folder", async () => {
       expect(await played("kept")).toMatchObject({ first: "host 1", after: "host 2" });
       const started = "started session --for";
