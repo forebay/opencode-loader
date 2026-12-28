@@ -528,6 +528,12 @@ const scenarios: Record<string, () => Promise<object>> = {
     await until(() => folder.ours.includes(OURS.id));
     return { listed: folder.namesOf(OURS.providerID), answer: await folder.asked(full) };
   },
+  /** What the front door is told of the session a request belongs to. */
+  async whose() {
+    const folder = await Folder.of(await loaded());
+    await until(() => folder.ours.includes(OURS.id));
+    return { outcome: (await folder.asked(OURS)).outcome };
+  },
   /** One session's prompts whose model nobody chose: at first, at once after, later, and once the user picked it. */
   async sentAgain() {
     pick([], true);
