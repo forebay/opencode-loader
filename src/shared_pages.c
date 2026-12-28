@@ -21,7 +21,7 @@ static int open_plugin_pages(shared_pages *pages, runtime_pages_open_argument ar
     const terminal_program *program = NULL;
     spisor_refusal why = SPISOR_INIT(spisor_refusal);
     spisor_status status = service->open(service->context, &argument, &pages->plugin_pages, &program, &why);
-    *refusal = status == SPISOR_OK ? NULL : spisor_program_service_refusal(status, &why);
+    *refusal = status == SPISOR_OK ? NULL : spisor_program_service_refusal(LOADER_COMMAND, status, &why);
     service->release_refusal(service->context, &why);
     return status == SPISOR_OK && spisor_program_add_page_part(&pages->table, (spisor_program_page_part){PLUGIN_PAGES, program});
 }
@@ -31,7 +31,7 @@ static int open_provider_pages(shared_pages *pages, forebay_pages_open_argument 
     const terminal_program *program = NULL;
     spisor_refusal why = SPISOR_INIT(spisor_refusal);
     spisor_status status = service->open(service->context, &argument, &pages->provider_pages, &program, &why);
-    *refusal = status == SPISOR_OK ? NULL : spisor_program_service_refusal(status, &why);
+    *refusal = status == SPISOR_OK ? NULL : spisor_program_service_refusal(LOADER_COMMAND, status, &why);
     service->release_refusal(service->context, &why);
     return status == SPISOR_OK &&
            spisor_program_add_page_part(&pages->table, (spisor_program_page_part){PROVIDER_PAGES, program});

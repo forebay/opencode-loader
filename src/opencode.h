@@ -12,6 +12,8 @@
 #define OPENCODE_PLUGIN_FOLDER "plugins"
 
 #define LOADER_ID "opencode-loader"
+/** The command the user types. */
+#define LOADER_COMMAND "oc"
 /** Names OpenCode's folder for this loader alone, before what OpenCode itself reads. */
 #define LOADER_HOME_VARIABLE "HUB_OPENCODE_DIR"
 #define LOADER_ENTRY_FILE "spisor-" LOADER_ID ".js"
