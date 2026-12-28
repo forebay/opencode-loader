@@ -202,6 +202,21 @@ const HOST_THAT_WAITS = `export async function startHost() {
 }
 `;
 
+/** A host whose front door asks OpenCode for the session of each request and answers with it. */
+const HOST_THAT_ASKS_WHOSE = `export async function startHost() {
+  const frontDoor = async (context) => {
+    const answered = async (event) => {
+      const { id } = await context.session.get({ sessionID: event.sessionID });
+      event.response = Response.json({ content: [{ text: "asked by " + id }] });
+    };
+    await context.session.hook("http.request", answered, { providerID: "forebay" });
+    const adding = await context.provider.transform((editor) => editor.add({ info: { id: "forebay", name: "forebay", settings: { baseURL: "https://host.invalid/v1" } }, models: [{ id: ${JSON.stringify(MODEL)} }] }));
+    return async () => void (await adding.dispose());
+  };
+  return { ended: new Promise(() => {}), stop: async () => undefined, service: () => frontDoor };
+}
+`;
+
 /** A host whose answers end at once, or while the driver holds them as it says, and which counts those a stop cut. */
 const HOST_WHOSE_ANSWERS_ARE_HELD = `export async function startHost() {
   const hosts = (globalThis.countedHosts ??= { starts: 0, stops: 0, mostAtOnce: 0, cut: 0 });
@@ -927,6 +942,15 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
       const ended = "OpenCode ended the request";
       expect({ before, unloaded, meanwhile }).toEqual({ before: ended, unloaded: ended, meanwhile: meanwhile.map(() => ended) });
       expect(meanwhile.length).toBeGreaterThan(1);
+    } finally {
+      restore();
+    }
+  }, RUN_TIMEOUT_MILLISECONDS);
+
+  it("hands the front door what OpenCode tells of a session", async () => {
+    const restore = replacedInProcessEntry(home, () => HOST_THAT_ASKS_WHOSE);
+    try {
+      expect(await loaded(process.execPath, [], ["whose"])).toMatchObject({ outcome: "asked by ses_test" });
     } finally {
       restore();
     }
