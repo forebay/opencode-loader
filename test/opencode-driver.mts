@@ -23,7 +23,7 @@ interface ProviderInfo {
 
 interface Listed {
   provider: ProviderInfo;
-  models: Map<string, { id: string }>;
+  models: Map<string, { id: string; name?: string }>;
 }
 
 /** The user's model, one of OpenCode's own, or one of this loader's: offered, offered no more, or under an id that only the host knows. */
@@ -158,6 +158,11 @@ class Folder {
     return [...(this.#registry.get(providerID)?.models.keys() ?? [])];
   }
 
+  /** What OpenCode shows for each model of the provider, by its id. */
+  namesOf(providerID: string): Record<string, string | undefined> {
+    return Object.fromEntries([...(this.#registry.get(providerID)?.models ?? [])].map(([id, { name }]) => [id, name]));
+  }
+
   /**
    * Asks the session's `model`, or for none the one OpenCode picks: the configured one, the one last used, or else any
    * it lists. Answers which provider was asked, after how long, and what it said.
@@ -272,7 +277,7 @@ class Folder {
 
   #rebuilt(): void {
     const registry = new Map<string, Listed>();
-    const add = ({ info, models }: { info: ProviderInfo; models: { id: string }[] }): void => void registry.set(info.id, { provider: info, models: new Map(models.map((model) => [model.id, model])) });
+    const add = ({ info, models }: { info: ProviderInfo; models: { id: string; name?: string }[] }): void => void registry.set(info.id, { provider: info, models: new Map(models.map((model) => [model.id, model])) });
     add({ info: { id: FREE.providerID, package: CLIENT, activation: "enabled", settings: { baseURL: "https://free.invalid/v1" } }, models: [FREE, ANOTHER_FREE] });
     const editor = { add, get: (id: string) => registry.get(id), list: () => [...registry.values()] };
     for (const transform of this.#earlyTransforms) transform(editor);
@@ -514,6 +519,14 @@ const scenarios: Record<string, () => Promise<object>> = {
       builds.push(folder.modelBuilds - built);
     }
     return { wentTo, builds };
+  },
+  /** A model of ours that is configured by its provider and id: what is listed before a prompt asks for it, and who answers. */
+  async configuredInFull() {
+    const full = { providerID: OURS.providerID, id: `test-provider:${OURS.id}` };
+    const folder = await Folder.of(await loaded());
+    folder.configured = full;
+    await until(() => folder.ours.includes(OURS.id));
+    return { listed: folder.namesOf(OURS.providerID), answer: await folder.asked(full) };
   },
   /** One session's prompts whose model nobody chose: at first, at once after, later, and once the user picked it. */
   async sentAgain() {

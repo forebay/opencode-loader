@@ -460,6 +460,13 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
     }
   }, RUN_TIMEOUT_MILLISECONDS);
 
+  it("lists a model configured by its provider and id before a prompt asks for it, and has that provider answer at once", async () => {
+    const { listed, answer } = await loaded<{ listed: Record<string, string>; answer: Asked }>(process.execPath, [], ["configuredInFull"]);
+    expect(listed).toEqual({ [MODEL]: MODEL, [`${PROVIDER}:${MODEL}`]: `${MODEL} (${PROVIDER})` });
+    expect(answer).toMatchObject({ provider: PROVIDER_ID, outcome: SERVED });
+    expect(answer.milliseconds).toBeLessThan(AT_ONCE_MILLISECONDS);
+  }, RUN_TIMEOUT_MILLISECONDS);
+
   /** First prompts of which it is certain or not who chose their model, and what becomes of them whenever they come. */
   const FIRST_PROMPTS: NamedCase[] = [
     ["a model of ours that the app names", { by: "app 2.6.6", takes: "ours" }, "forebay, served"],
