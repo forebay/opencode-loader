@@ -18,9 +18,9 @@ static void forget_signal(const host_world *world, const char *name) {
 
 /** Runs `oc` with the NULL-ended words behind it in a terminal of kind, keys, `<row> <key>` a line, being pressed. */
 static void type_command(host_world *world, program *run, const char *const *words, const char *keys, const char *kind) {
-    const char *arguments[8] = {LOADER, "open"};
+    const char *arguments[12] = {LOADER, "open"};
     size_t count = 2;
-    for (; *words != NULL && count < 7; words++) {
+    for (; *words != NULL && count < 11; words++) {
         arguments[count++] = *words;
     }
     forget_signal(world, "pages.log");
@@ -99,11 +99,56 @@ static void other_words_show_nothing_and_are_not_repeated(void) {
     static const char *const ALONE[] = {NULL};
     host_world world;
     start_installed_world(&world, "words");
-    expect_no_page(&world, NONE, "xterm", 2, "loader takes providers, accounts, or plugins");
-    expect_no_page(&world, FOREIGN, "xterm", 2, "loader takes providers, accounts, or plugins");
-    expect_no_page(&world, FURTHER, "xterm", 2, "loader takes providers, accounts, or plugins");
+    expect_no_page(&world, NONE, "xterm", 2, "loader takes providers, accounts, plugins, or action");
+    expect_no_page(&world, FOREIGN, "xterm", 2, "loader takes providers, accounts, plugins, or action");
+    expect_no_page(&world, FURTHER, "xterm", 2, "loader takes providers, accounts, plugins, or action");
     expect_no_page(&world, HANDED_OVER, "xterm", 1, "cannot start OpenCode yet");
     expect_no_page(&world, ALONE, "xterm", 1, "cannot start OpenCode yet");
+    finish_world(&world);
+}
+
+/** Lists the front door again as a plugin with actions, which the host of its language runs. */
+static void list_acting_front_door(install_base *base) {
+    static const char *const HOST = "{\"entry\": \"program" EXECUTABLE_ENDING "\", \"runtime\": \"native\"}";
+    static const char *const MANIFEST =
+        "{\"id\": \"" FRONT_DOOR "\", \"version\": \"1.0.0\", \"language\": \"fixture-one\", \"actions\": {"
+        "\"render\": {\"label\": \"Render\", \"inputs\": {\"name\": {\"label\": \"Name\", \"type\": \"text\"}}}, "
+        "\"sign-in\": {\"label\": \"Sign in\", \"inputs\": {\"key\": {\"label\": \"Key\", \"type\": \"secret\"}}}, "
+        "\"exit-5\": {\"label\": \"Fail\"}}}";
+    list_language_host(base, "fixture-one", "native", "1.0.0", HOST);
+    cJSON *host = cJSON_GetObjectItemCaseSensitive(base->items, "fixture-one-host");
+    cJSON *version = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(host, "versions"), "1.0.0");
+    cJSON_AddItemToObject(cJSON_GetObjectItemCaseSensitive(version, "files"), "program" EXECUTABLE_ENDING,
+                          served_copy(base, "fixture-one-host", "1.0.0", "program" EXECUTABLE_ENDING, LAYER_FIXTURE_PATH));
+    list_file(base, catalog_item(base, FRONT_DOOR, "plugin", "fixture-one", "1.0.0"), FRONT_DOOR, "1.0.0", "plugin.json",
+              MANIFEST, 0);
+    write_catalog(base);
+}
+
+/** Expects `oc loader action <front door>` with the NULL-ended words to end with code and to print or say said. */
+static void expect_action(host_world *world, const char *const *words, int code, const char *said) {
+    program run;
+    type_command(world, &run, words, "", NULL);
+    expect_run(&run, code, NULL, said);
+    if (strstr(run.err, said) == NULL) {
+        expect_contains(run.out, said, said);
+    }
+    CHECK(strstr(run.err, NOT_A_KEY) == NULL && strstr(run.out, NOT_A_KEY) == NULL);
+    program_free(&run);
+}
+
+static void it_runs_an_action_of_a_plugin(void) {
+    static const char *const RENDER[] = {"loader", "action", FRONT_DOOR, "render", "--input", "name=value", NULL};
+    static const char *const SHOWN[] = {"loader", "action", FRONT_DOOR, "sign-in", "--input", "key=" NOT_A_KEY, NULL};
+    static const char *const FAILING[] = {"loader", "action", FRONT_DOOR, "exit-5", NULL};
+    host_world world;
+    start_opencode_world(&world, SUITE, "action", DRAWING_LOADER_PATH);
+    list_acting_front_door(&world.base);
+    put_opencode(&world);
+    expect_install(&world, 0, NULL, "action");
+    expect_action(&world, RENDER, 0, "{\"name\":\"value\"}");
+    expect_action(&world, SHOWN, 1, "is a secret, which a command line would show");
+    expect_action(&world, FAILING, 5, "");
     finish_world(&world);
 }
 
@@ -111,5 +156,6 @@ int main(void) {
     its_words_show_the_shared_pages();
     where_no_page_can_be_seen_it_says_so();
     other_words_show_nothing_and_are_not_repeated();
+    it_runs_an_action_of_a_plugin();
     return check_summary("pages_test");
 }
