@@ -11,6 +11,7 @@
 #include "shared_pages.h"
 
 #define LOADER_WORD "loader"
+#define ACTION_WORD "action"
 
 /**
  * The refusal for what the PATH holds; nothing starts OpenCode yet, and a word that did nothing is not taken for done.
@@ -57,9 +58,13 @@ static const char *page_of_word(const char *word) {
 
 /** @implNote What was typed is not repeated, since it may be a secret. */
 static int run_loader_words(spisor_program *program, int count, char **words) {
+    if (count > 0 && strcmp(words[0], ACTION_WORD) == 0) {
+        return spisor_program_action(program, count - 1, words + 1);
+    }
     const char *page = count == 1 ? page_of_word(words[0]) : NULL;
     return page != NULL ? opencode_show_page(program, page)
-                        : cli_misuse(LOADER_WORD " takes providers, accounts, or plugins");
+                        : cli_misuse(LOADER_WORD " takes providers, accounts, plugins, or " ACTION_WORD
+                                                 " with a plugin and its action");
 }
 
 int opencode_open(spisor_program *program, int count, char **words) {
