@@ -1,0 +1,6 @@
+{
+  "importName": "terminal-pages",
+  "version": "1.0.0",
+  "describedBy": "terminal_pages_contracts",
+  "services": [{ "id": "terminal.pages.0", "revision": 1, "kind": "definition" }]
+}
