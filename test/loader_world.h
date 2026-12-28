@@ -51,26 +51,48 @@ static inline void list_loader_program(install_base *base, const char *version, 
     spisor_memory_release(members);
 }
 
-static inline void list_runtime(install_base *base) {
-    char *declaration = whole_text(RUNTIME_DECLARATION_PATH);
-    cJSON *item = catalog_item(base, "runtime", "library", NULL, "1.0.0");
-    list_file(base, item, "runtime", "1.0.0", "library.json", declaration, 1);
-    list_platform_copy(base, item, "runtime", "1.0.0", RUNTIME_BINARY_NAME, RUNTIME_PATH);
+/** Lists the library built at path, called name, beside its declaration. */
+static inline void list_built_library(install_base *base, const char *id, const char *declaration_path, const char *path,
+                                      const char *name) {
+    char *declaration = whole_text(declaration_path);
+    cJSON *item = catalog_item(base, id, "library", NULL, "1.0.0");
+    list_file(base, item, id, "1.0.0", "library.json", declaration, 1);
+    list_platform_copy(base, item, id, "1.0.0", name, path);
     spisor_memory_release(declaration);
+}
+
+/** The library that draws, as a build knows it. */
+typedef struct drawing_library {
+    const char *declaration;
+    const char *path;
+    const char *name;
+} drawing_library;
+
+static const drawing_library STAND_IN_TERMINAL = {STAND_IN_TERMINAL_DECLARATION_PATH, STAND_IN_TERMINAL_PATH,
+                                                  STAND_IN_TERMINAL_NAME};
+
+static inline void list_libraries(install_base *base, const drawing_library *drawing) {
+    list_built_library(base, "runtime", RUNTIME_DECLARATION_PATH, RUNTIME_PATH, RUNTIME_BINARY_NAME);
+    list_built_library(base, "forebay-library", FOREBAY_LIBRARY_DECLARATION_PATH, FOREBAY_LIBRARY_PATH, FOREBAY_LIBRARY_NAME);
+    list_built_library(base, "terminal-pages", drawing->declaration, drawing->path, drawing->name);
+}
+
+static inline void start_opencode_world_drawn_by(host_world *world, const char *suite, const char *label,
+                                                 const char *program_path, const drawing_library *drawing) {
+    start_world_at(world, suite, label);
+    expect_scratch_places(world);
+    list_native_spisor_host(&world->base, "1.0.0");
+    list_libraries(&world->base, drawing);
+    list_language_host(&world->base, "fixture-one", "native", "1.0.0",
+                       "{\"entry\": \"program\", \"runtime\": \"native\"}");
+    list_plugin(&world->base, FRONT_DOOR, "1.0.0", "fixture-one");
+    list_loader_program(&world->base, NATIVE_VERSION, program_path);
+    write_catalog(&world->base);
 }
 
 static inline void start_opencode_world(host_world *world, const char *suite, const char *label,
                                         const char *program_path) {
-    start_world_at(world, suite, label);
-    expect_scratch_places(world);
-    list_native_spisor_host(&world->base, "1.0.0");
-    list_runtime(&world->base);
-    list_language_host(&world->base, "fixture-one", "native", "1.0.0",
-                       "{\"entry\": \"program\", \"runtime\": \"native\"}");
-    list_hinted_library(&world->base);
-    list_plugin(&world->base, FRONT_DOOR, "1.0.0", "fixture-one");
-    list_loader_program(&world->base, NATIVE_VERSION, program_path);
-    write_catalog(&world->base);
+    start_opencode_world_drawn_by(world, suite, label, program_path, &STAND_IN_TERMINAL);
 }
 
 static inline void put_opencode(const host_world *world) {

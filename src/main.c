@@ -2,8 +2,8 @@
 
 #include "cli/output.h"
 #include "cli/refusal.h"
-#include "find_command.h"
 #include "keeper.h"
+#include "open.h"
 #include "opencode.h"
 #include "program/program.h"
 #include "register.h"
@@ -13,35 +13,6 @@
 
 #include "cli/arguments.h"
 #endif
-
-/**
- * The refusal for what the PATH holds; nothing starts OpenCode yet, and a word that did nothing is not taken for done.
- */
-static cJSON *opening_refusal(const opencode_command *found) {
-    static const char *const NOTHING = "OpenCode's command line was not found";
-    static const char *const CANNOT = LOADER_ID " cannot start OpenCode yet";
-    const char *app[] = {NOTHING, ": ", found->desktop_app, " is OpenCode's desktop app, which only opens its window"};
-    if (found->path != NULL) {
-        return cli_refusal(&CANNOT, 1,
-                           "start OpenCode by its own command, " OPENCODE_BINARY
-                           ", until a newer version of the loader can");
-    }
-    return found->desktop_app == NULL
-               ? cli_refusal(&NOTHING, 1, "install OpenCode's command line, and open a new terminal")
-               : cli_refusal(app, 4, "install OpenCode's command line beside it, or start the desktop app yourself");
-}
-
-static int refuse_to_open(spisor_program *program, int count, char **arguments) {
-    opencode_command found;
-    cJSON *refusal = NULL;
-    (void)count;
-    (void)arguments;
-    if (opencode_find_command(program, &found, &refusal)) {
-        refusal = opening_refusal(&found);
-    }
-    opencode_free_command(&found);
-    return cli_refuse(refusal);
-}
 
 /**
  * A word this program is started with, given what follows it: whether there is anything to do, NULL for always, and
@@ -55,7 +26,7 @@ typedef struct word {
 
 static const word WORDS[] = {
     {"register", NULL, NULL},
-    {"open", NULL, refuse_to_open},
+    {"open", NULL, opencode_open},
     {"session", opencode_may_keep, opencode_keep},
 };
 
