@@ -587,7 +587,7 @@ function frontDoorContext(folder, context) {
       },
       reload,
     },
-    session: { hook: async (_name, answer) => taken("answer", answer) },
+    session: { hook: async (_name, answer) => taken("answer", answer), get: (question) => context.session.get(question) },
     event: context.event,
     model: context.model,
   };
