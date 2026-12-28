@@ -4,6 +4,7 @@
 /** @file The pages every loader shows: those about plugins, which spisor makes, and those about providers, forebay's. */
 
 #include "forebay/pages.h"
+#include "program/page_table.h"
 #include "program/program.h"
 #include "runtime/pages.h"
 
@@ -12,27 +13,21 @@
 #define PROVIDER_PAGES "forebay/"
 
 typedef struct shared_pages {
-    /** What the terminal is opened with; it passes each page on to who makes it, so it stays where it is until then. */
-    terminal_program program;
+    /** The program whose pages they are, set by who shows them. */
     spisor_program *loader;
+    spisor_program_page_table table;
     const runtime_pages_definition *plugin_service;
     const forebay_pages_definition *provider_service;
     runtime_pages_handle *plugin_pages;
     forebay_pages_handle *provider_pages;
-    const terminal_program *plugins;
-    const terminal_program *providers;
     const runtime_ui_definition *ui;
     const runtime_processes_definition *processes;
     const runtime_places_definition *places;
 } shared_pages;
 
-/** Finds the services the pages come from, before a terminal is opened; 0 with *refusal set. */
-int shared_pages_find(shared_pages *pages, spisor_program *loader, cJSON **refusal);
-
-/** Opens the pages in the terminal of writer; 0 with *refusal set. Either way they are closed with shared_pages_close. */
-int shared_pages_open(shared_pages *pages, const terminal_writer *writer, cJSON **refusal);
-
-/** Closes what was opened, before the terminal is closed. */
-void shared_pages_close(shared_pages *pages);
+/** The calls of spisor_program_shown_pages (program/pages.h), context being a shared_pages. */
+const terminal_program *shared_pages_prepare(void *context, cJSON **refusal);
+int shared_pages_open(void *context, const terminal_writer *writer, cJSON **refusal);
+void shared_pages_close(void *context, int is_signalled);
 
 #endif

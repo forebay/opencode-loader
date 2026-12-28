@@ -32,7 +32,7 @@ target_link_libraries(opencode_loader_objects PUBLIC spisor_program)
 spisor_strict_warnings(opencode_loader_objects)
 
 # What opens a page in a terminal, apart from what this program keeps for OpenCode.
-add_library(opencode_loader_pages OBJECT src/open_pages.c src/service_refusal.c src/shared_pages.c)
+add_library(opencode_loader_pages OBJECT src/open_pages.c src/shared_pages.c)
 target_include_directories(opencode_loader_pages PUBLIC src ${opencode_loader_forebay}/include)
 target_link_libraries(opencode_loader_pages PUBLIC spisor_program)
 spisor_strict_warnings(opencode_loader_pages)
