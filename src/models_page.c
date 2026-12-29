@@ -154,6 +154,13 @@ static void tell_unreadable(const models_page *page, const cJSON *refusal) {
     page->writer->row(page->writer->context, &row);
 }
 
+static void forget_provider(models_page *page) {
+    spisor_memory_release(page->provider);
+    cJSON_Delete(page->provider_refusal);
+    page->provider = NULL;
+    page->provider_refusal = NULL;
+}
+
 /** Reads the provider's id where a page of the plugins may have changed it; 0 when memory runs out. */
 static int bring_provider(models_page *page) {
     const spisor_program_page_part *shown = page->shared->table.shown;
@@ -161,8 +168,7 @@ static int bring_provider(models_page *page) {
     if (page->provider != NULL && !is_back_from_others) {
         return 1;
     }
-    spisor_memory_release(page->provider);
-    cJSON_Delete(page->provider_refusal);
+    forget_provider(page);
     page->provider = front_door_provider(page->shared, page->config, &page->provider_refusal);
     return page->provider != NULL || page->provider_refusal != NULL;
 }
@@ -180,9 +186,10 @@ static spisor_status tell(void *context, const char *name) {
     if (strcmp(name, MODELS_PAGE) != 0) {
         return SPISOR_MALFORMED;
     }
-    if (!bring_provider(page)) {
+    if ((!page->is_open && !sweep_config(page->home)) || !bring_provider(page)) {
         return SPISOR_OUT_OF_MEMORY;
     }
+    page->is_open = 1;
     free_default_model(&page->shown);
     int is_read = read_default_model(page->home, &page->shown, &refusal);
     spisor_status status = is_read || refusal != NULL ? SPISOR_OK : SPISOR_OUT_OF_MEMORY;
@@ -209,15 +216,15 @@ static int change_model(models_page *page, const char *wanted) {
     static const char OVERTAKEN[] = "Your settings were changed from elsewhere meanwhile, so nothing was changed here. "
                                     "Look again, then choose.";
     cJSON *refusal = NULL;
-    default_model_change change = change_default_model(page->home, page->shown.name, wanted, &refusal);
+    config_change change = change_default_model(page->home, page->shown.name, wanted, &refusal);
     forget_news(page);
-    if (change == DEFAULT_MODEL_OVERTAKEN) {
+    if (change == CONFIG_OVERTAKEN) {
         take_news(page, spisor_memory_duplicate_text(OVERTAKEN), TERMINAL_ROLE_WARNING_TEXT);
-    } else if (change == DEFAULT_MODEL_REFUSED) {
+    } else if (change == CONFIG_REFUSED) {
         take_news(page, refusal_said(refusal), TERMINAL_ROLE_DANGER_TEXT);
     }
     cJSON_Delete(refusal);
-    return change == DEFAULT_MODEL_CHANGED || page->news != NULL;
+    return change == CONFIG_CHANGED || page->news != NULL;
 }
 
 /** Opens the list of all models, where a picked one can be told to OpenCode; 0 when memory runs out. */
@@ -237,7 +244,9 @@ static spisor_status chosen(void *context, const char *name, const char *row, co
         return SPISOR_MALFORMED;
     }
     forget_news(page);
-    if (strcmp(row, DEFAULT_ROW) == 0 && strcmp(key, CHOOSE_KEY) == 0) {
+    if (strcmp(key, AGAIN_KEY) == 0) {
+        forget_provider(page);
+    } else if (strcmp(row, DEFAULT_ROW) == 0 && strcmp(key, CHOOSE_KEY) == 0) {
         is_done = open_picker(page);
     } else if (strcmp(row, DEFAULT_ROW) == 0 && strcmp(key, CLEAR_KEY) == 0 && page->shown.name != NULL) {
         is_done = change_model(page, NULL);
@@ -251,8 +260,10 @@ static spisor_status filled(void *context, const char *name, const char *field, 
 }
 
 static spisor_status left(void *context, const char *name) {
+    models_page *page = context;
     (void)name;
-    forget_news(context);
+    page->is_open = 0;
+    forget_news(page);
     return SPISOR_OK;
 }
 
@@ -263,16 +274,21 @@ static spisor_status draw(void *context, const char *name, const char *area, uin
 
 /* What the pages of the providers tell. */
 
-/** Whether OpenCode reads `<provider>/<id>` as these two: the first slash ends the one, and a mark begins a variant. */
-static int is_nameable(const char *provider, const char *id) {
-    return strpbrk(provider, "/#") == NULL && strchr(id, VARIANT_MARK) == NULL;
+/** Has the page say that OpenCode would read what stands behind the mark in id as a variant; 0 when memory runs out. */
+static int tell_unnameable(models_page *page, const char *id) {
+    const char *parts[3] = {"OpenCode cannot start with ", id,
+                            ", since it takes what stands behind # for a variant. Nothing was changed. Choose another one."};
+    take_news(page, spisor_joined_text(parts, 3), TERMINAL_ROLE_WARNING_TEXT);
+    return page->news != NULL;
 }
 
 static spisor_status take_choice(void *context, const forebay_pages_choice *choice) {
     models_page *page = context;
-    if (strcmp(choice->question, DEFAULT_QUESTION) != 0 || page->provider == NULL ||
-        !is_nameable(page->provider, choice->id)) {
+    if (strcmp(choice->question, DEFAULT_QUESTION) != 0 || page->provider == NULL) {
         return SPISOR_REFUSED;
+    }
+    if (strchr(choice->id, VARIANT_MARK) != NULL) {
+        return tell_unnameable(page, choice->id) ? SPISOR_OK : SPISOR_OUT_OF_MEMORY;
     }
     const char *parts[3] = {page->provider, "/", choice->id};
     char *wanted = spisor_joined_text(parts, 3);
@@ -299,7 +315,6 @@ void models_page_start(models_page *page, const shared_pages *shared, const runt
 
 void models_page_end(models_page *page) {
     free_default_model(&page->shown);
-    spisor_memory_release(page->provider);
-    cJSON_Delete(page->provider_refusal);
+    forget_provider(page);
     forget_news(page);
 }
