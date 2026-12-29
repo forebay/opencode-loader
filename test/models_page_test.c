@@ -5,6 +5,7 @@
 #include "models_page.h"
 
 #include "allocation_failure.h"
+#include "left_write.h"
 #include "opencode.h"
 #include "page_book.h"
 #include "spisor/allocation.h"
@@ -17,7 +18,6 @@
  * offer what the test says and pick the model it names.
  */
 
-#define SETTINGS SCRATCH_PATH "/opencode.jsonc"
 #define PICK PROVIDER_PAGES "pick/default"
 #define NO_MEMORY_SAID "Memory ran out."
 
@@ -34,6 +34,8 @@ static struct {
     int is_read;
     int has_said;
     const char *picked;
+    /** What the setting of the front door says, NULL to refuse it. */
+    const char *provider;
     spisor_status taken;
     models_page *page;
 } stand_in;
@@ -70,11 +72,16 @@ static void release_session(void *context, runtime_ui_session_answer *answer) {
 
 static spisor_status get(void *context, const runtime_config_plugin *plugin, const runtime_config_get_argument *argument,
                          spisor_value_tree *value, spisor_refusal *refusal) {
-    (void)context, (void)refusal;
+    (void)context;
     check_text(plugin->plugin, FRONT_DOOR_PLUGIN, "whose setting is read");
     check_text(argument->key, "opencode.providerId", "which one");
+    if (stand_in.provider == NULL) {
+        refusal->detail = "the setting is kept from you";
+        refusal->fix = "ask for it";
+        return SPISOR_REFUSED;
+    }
     value->root.kind = SPISOR_VALUE_TEXT;
-    value->root.text = "forebay";
+    value->root.text = stand_in.provider;
     return SPISOR_OK;
 }
 
@@ -130,22 +137,6 @@ static spisor_status take_key(void *context, const char *key, const char *label)
     return SPISOR_OK;
 }
 
-static void write_settings(const char *text) {
-    CHECK(spisor_make_directories(SCRATCH_PATH) == SPISOR_OK);
-    (void)remove(SETTINGS);
-    if (text != NULL) {
-        CHECK(spisor_replace_file(SETTINGS, (const uint8_t *)text, strlen(text)) == SPISOR_OK);
-    }
-}
-
-static void expect_settings(const char *expected, const char *label) {
-    size_t length = 0;
-    spisor_read_outcome outcome;
-    char *text = (char *)spisor_read_file_reporting(SETTINGS, &length, &outcome);
-    check_text(text, expected, label);
-    spisor_memory_release(text);
-}
-
 static void start_scene(scene *at, const char *settings) {
     static const runtime_places_definition PLACES = {sizeof PLACES, NULL, resolve, release_places, release_refusal};
     static const terminal_program PICKING = {sizeof PICKING, NULL, tell_pick, choose_pick, NULL, leave_pick, NULL};
@@ -162,8 +153,9 @@ static void start_scene(scene *at, const char *settings) {
     memset(&stand_in, 0, sizeof stand_in);
     stand_in.has_front_door = stand_in.is_read = stand_in.has_said = 1;
     stand_in.picked = "plum:one";
+    stand_in.provider = "forebay";
     stand_in.page = &at->page;
-    write_settings(settings);
+    begin(NULL, settings);
     memset(at, 0, sizeof *at);
     at->environment = cJSON_CreateObject();
     at->shared.environment = at->environment;
@@ -199,16 +191,16 @@ static void a_picked_model_is_what_opencode_starts_with(void) {
     CHECK(stand_in.taken == SPISOR_OK);
     check_text(book_page(&now.book), MODELS_PAGE, "back on the page");
     book_expect(&now.book, "row OpenCode starts with | forebay/plum:one | Stone One |");
-    expect_settings("{\n  // mine\n  \"theme\": \"x\",\n  \"model\": \"forebay/plum:one\"\n}\n", "the comment stays");
+    expect_file(SECOND, "{\n  // mine\n  \"theme\": \"x\",\n  \"model\": \"forebay/plum:one\"\n}\n", "the comment stays");
     book_expect_keys(&now.book, "default", "enter choose from your providers, d let OpenCode decide");
     book_press(&now.book, "default", "d");
     book_expect(&now.book, "| OpenCode decides |");
-    expect_settings("{\n  // mine\n  \"theme\": \"x\"\n}\n", "as it was before");
+    expect_file(SECOND, "{\n  // mine\n  \"theme\": \"x\"\n}\n", "as it was before");
     end_scene(&now);
 }
 
 static void expect_standing(const char *settings, const char *said) {
-    write_settings(settings);
+    begin(NULL, settings);
     book_tell(&now.book);
     book_expect(&now.book, said);
 }
@@ -219,6 +211,7 @@ static void it_says_how_the_model_stands(void) {
     book_expect(&now.book, "| forebay/plum:gone | not offered any more |");
     expect_standing("{\"model\": \"forebay/one\"}", "| forebay/one | Stone One |");
     expect_standing("{\"model\": \"openrouter/stone\"}", "| openrouter/stone | not of your providers here |");
+    expect_standing("{\"model\": \"forebayx/one\"}", "| forebayx/one | not of your providers here |");
     stand_in.has_said = 0;
     expect_standing("{\"model\": \"forebay/plum:gone\"}", "| forebay/plum:gone | asking |");
     stand_in.is_read = 0;
@@ -232,20 +225,20 @@ static void what_changed_meanwhile_is_not_overwritten(void) {
     start_scene(&now, "{\"model\": \"a/one\"}");
     book_open(&now.book, MODELS_PAGE);
     book_choose(&now.book, "default");
-    write_settings("{\"model\": \"b/two\"}");
+    write_file(SECOND, "{\"model\": \"b/two\"}");
     book_choose(&now.book, "picked");
     book_expect(&now.book, "| b/two |");
     book_expect(&now.book, "status Your settings were changed from elsewhere meanwhile, so nothing was changed here.");
-    expect_settings("{\"model\": \"b/two\"}", "as the other wrote it");
+    expect_file(SECOND, "{\"model\": \"b/two\"}", "as the other wrote it");
     end_scene(&now);
 }
 
 static void settings_that_cannot_be_read_are_left(void) {
     start_scene(&now, "{\"model\": ");
     book_open(&now.book, MODELS_PAGE);
-    book_expect(&now.book, "opencode.jsonc holds no settings that can be read. Mend it in an editor.");
+    book_expect(&now.book, "opencode.jsonc cannot be read from line 1 on: it is no JSON. Mend it in an editor.");
     book_expect_not(&now.book, "OpenCode starts with");
-    write_settings("{\"model\": \"a/one\"}");
+    write_file(SECOND, "{\"model\": \"a/one\"}");
     book_choose(&now.book, "again");
     book_expect(&now.book, "| a/one |");
     end_scene(&now);
@@ -268,9 +261,77 @@ static void an_id_opencode_would_read_otherwise_is_not_taken(void) {
     book_open(&now.book, MODELS_PAGE);
     book_choose(&now.book, "default");
     book_choose(&now.book, "picked");
-    CHECK(stand_in.taken == SPISOR_REFUSED);
-    check_text(book_page(&now.book), PICK, "another one can be picked");
-    CHECK(spisor_probe_file(SETTINGS) == SPISOR_FILE_MISSING);
+    check_text(book_page(&now.book), MODELS_PAGE, "back, where it says why");
+    book_expect(&now.book, "status OpenCode cannot start with plum:one#high, since it takes what stands behind # for a variant.");
+    expect_file(SECOND, NULL, "nothing was written");
+    end_scene(&now);
+}
+
+static void expect_unnameable(const char *provider) {
+    start_scene(&now, "{}");
+    stand_in.provider = provider;
+    book_open(&now.book, MODELS_PAGE);
+    book_expect(&now.book, provider);
+    book_expect(&now.book, "OpenCode can start with no model of a provider with / or # in its name. Name it otherwise");
+    book_choose(&now.book, "default");
+    check_text(book_page(&now.book), MODELS_PAGE, "no list is opened");
+    book_expect(&now.book, "status the setting opencode.providerId of opencode-proxy is ");
+    end_scene(&now);
+}
+
+static void a_provider_opencode_would_read_otherwise_is_told(void) {
+    expect_unnameable("fore/bay");
+    expect_unnameable("fore#bay");
+}
+
+static void the_provider_is_read_again(void) {
+    start_scene(&now, "{\"model\": \"other/one\"}");
+    book_open(&now.book, MODELS_PAGE);
+    book_expect(&now.book, "| other/one | not of your providers here |");
+    stand_in.provider = "other";
+    book_tell(&now.book);
+    book_expect(&now.book, "| other/one | not of your providers here |");
+    book_press(&now.book, "default", "r");
+    book_expect(&now.book, "| other/one | Stone One |");
+    stand_in.provider = "third";
+    book_choose(&now.book, "default");
+    book_escape(&now.book);
+    book_expect(&now.book, "| other/one | not of your providers here |");
+    end_scene(&now);
+}
+
+static void a_setting_that_is_refused_is_told(void) {
+    start_scene(&now, NULL);
+    stand_in.provider = NULL;
+    book_open(&now.book, MODELS_PAGE);
+    book_expect(&now.book, "the setting is kept from you. Ask for it.");
+    stand_in.provider = "forebay";
+    book_press(&now.book, "default", "r");
+    book_expect_not(&now.book, "kept from you");
+    end_scene(&now);
+}
+
+static void the_answer_to_another_question_is_not_taken(void) {
+    const forebay_pages_choice choice = {sizeof choice, "another", "plum:one", "Stone One", "plum", "one"};
+    start_scene(&now, NULL);
+    book_open(&now.book, MODELS_PAGE);
+    CHECK(now.page.chooser.chosen(&now.page, &choice) == SPISOR_REFUSED);
+    expect_file(SECOND, NULL, "nothing was written");
+    end_scene(&now);
+}
+
+static void what_an_ended_write_left_goes_when_the_page_opens(void) {
+    char left[128];
+    start_scene(&now, "{}");
+    leave_write(left, sizeof left, SECOND, ENDED_PROCESS);
+    book_open(&now.book, MODELS_PAGE);
+    expect_file(left, NULL, "gone");
+    leave_write(left, sizeof left, SECOND, ENDED_PROCESS);
+    book_tell(&now.book);
+    expect_file(left, "{\"key\": \"", "not with every reading");
+    book_escape(&now.book);
+    book_open(&now.book, MODELS_PAGE);
+    expect_file(left, NULL, "when it opens again");
     end_scene(&now);
 }
 
@@ -310,7 +371,7 @@ static void memory_that_runs_out_loses_no_model(allocation_failure_mode mode) {
         fail_allocation(mode, attempt);
         status = now.page.chooser.chosen(&now.page, &choice);
         fail_allocation(mode, 0);
-        expect_settings(status == SPISOR_OK ? "{\"model\": \"forebay/plum:one\"}" : "{\"model\": \"a/one\"}",
+        expect_file(SECOND, status == SPISOR_OK ? "{\"model\": \"forebay/plum:one\"}" : "{\"model\": \"a/one\"}",
                         "memory ran out");
         end_scene(&now);
     }
@@ -325,6 +386,11 @@ int main(void) {
     settings_that_cannot_be_read_are_left();
     without_the_front_door_nothing_is_picked();
     an_id_opencode_would_read_otherwise_is_not_taken();
+    a_provider_opencode_would_read_otherwise_is_told();
+    the_provider_is_read_again();
+    a_setting_that_is_refused_is_told();
+    the_answer_to_another_question_is_not_taken();
+    what_an_ended_write_left_goes_when_the_page_opens();
     in_every_failure_mode(memory_that_runs_out_is_told);
     in_every_failure_mode(memory_that_runs_out_loses_no_model);
     return check_summary("models_page_test");

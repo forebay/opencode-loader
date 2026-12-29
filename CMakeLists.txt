@@ -26,12 +26,13 @@ string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," entry_script_bytes "${entry_s
 file(CONFIGURE OUTPUT ${generated}/entry_script.c
     CONTENT "#include \"entry_script.h\"\n\nconst char ENTRY_SCRIPT[] = {@entry_script_bytes@0x00};\n" @ONLY)
 
-add_library(opencode_loader_objects OBJECT src/default_model.c src/entry.c src/desktop_app.c src/find_command.c src/home.c src/others.c ${generated}/entry_script.c)
+add_library(opencode_loader_objects OBJECT src/default_model.c src/entry.c src/desktop_app.c src/find_command.c src/home.c
+    src/opencode_config.c src/others.c ${generated}/entry_script.c)
 target_include_directories(opencode_loader_objects PUBLIC src)
 target_link_libraries(opencode_loader_objects PUBLIC spisor_program)
 spisor_strict_warnings(opencode_loader_objects)
 # The JSON editor of runtime, which spisor_program holds and no public header offers yet.
-set_property(SOURCE src/default_model.c APPEND PROPERTY INCLUDE_DIRECTORIES ${opencode_loader_library}/runtime/src)
+set_property(SOURCE src/default_model.c src/opencode_config.c APPEND PROPERTY INCLUDE_DIRECTORIES ${opencode_loader_library}/runtime/src)
 
 # What opens a page in a terminal, apart from what this program keeps for OpenCode.
 add_library(opencode_loader_pages OBJECT

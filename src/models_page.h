@@ -29,6 +29,8 @@ typedef struct models_page {
     /** What the last key came to, NULL for nothing to say, and its terminal_role. */
     char *news;
     uint32_t news_role;
+    /** Whether it was told since it was left last. */
+    int is_open;
 } models_page;
 
 /** Makes page's program and chooser; shared, config and home live until models_page_end. */

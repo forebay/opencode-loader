@@ -38,6 +38,17 @@ static spisor_status read_setting(reading *read, const runtime_config_plugin *fr
     return status;
 }
 
+/** Has a provider OpenCode could not tell from the model behind it, `<provider>/<model>#<variant>`, be none. */
+static void refuse_unnameable(reading *read) {
+    const char *message[] = {"the setting " PROVIDER_SETTING " of " FRONT_DOOR_PLUGIN " is ", read->provider,
+                             ", and OpenCode can start with no model of a provider with / or # in its name"};
+    if (read->provider != NULL && strpbrk(read->provider, "/#") != NULL) {
+        *read->refusal = cli_refusal(message, 3, "name it otherwise under `oc loader plugins`");
+        spisor_memory_release(read->provider);
+        read->provider = NULL;
+    }
+}
+
 /** Reads the setting of the front door in session; a front door that does not run leaves both answers empty. */
 static spisor_status read_from(reading *read, const runtime_ui_session_answer *session, spisor_refusal *why) {
     static const char *const MISSING =
@@ -49,6 +60,7 @@ static spisor_status read_from(reading *read, const runtime_ui_session_answer *s
         *read->refusal = front_door == NULL ? cli_refusal(&MISSING, 1, "switch it on under `oc loader plugins`")
                                             : cli_refusal(&UNKNOWN, 1, "set it under `oc loader plugins`");
     }
+    refuse_unnameable(read);
     return status;
 }
 
