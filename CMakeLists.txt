@@ -29,7 +29,7 @@ file(CONFIGURE OUTPUT ${generated}/entry_script.c
     CONTENT "#include \"entry_script.h\"\n\nconst char ENTRY_SCRIPT[] = {@entry_script_bytes@0x00};\n" @ONLY)
 
 add_library(opencode_loader_objects OBJECT src/default_model.c src/entry.c src/desktop_app.c src/find_command.c src/home.c
-    src/opencode_config.c src/others.c ${generated}/entry_script.c)
+    src/opencode_config.c src/others.c src/start_words.c ${generated}/entry_script.c)
 target_include_directories(opencode_loader_objects PUBLIC src)
 target_link_libraries(opencode_loader_objects PUBLIC spisor_program)
 spisor_strict_warnings(opencode_loader_objects)
