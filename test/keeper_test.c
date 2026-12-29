@@ -495,13 +495,13 @@ static void it_has_to_be_told_for_whom(void) {
     finish_keeper(&keeper);
 }
 
-static void the_loader_that_is_shipped_cannot_keep_yet(void) {
+static void the_loader_that_is_shipped_keeps_the_real_layers(void) {
     kept keeper;
     prepare_keeper(&keeper, "shipped", LOADER_PATH);
     start_keeper(&keeper);
-    expect_end(&keeper, 1, "", "the shipped loader");
-    expect_contains(keeper.run.err, "cannot run the providers beside OpenCode yet", "the shipped loader");
+    expect_said(&keeper, "ready\n", "the shipped loader");
     end_input(&keeper);
+    expect_end(&keeper, 0, "ready\n", "the shipped loader");
     finish_keeper(&keeper);
 }
 
@@ -528,7 +528,7 @@ int main(int count, char **arguments) {
         CASE(layers_that_break_as_they_are_stopped_are_refused),
         CASE(it_keeps_nothing_for_nobody),
         CASE(it_has_to_be_told_for_whom),
-        CASE(the_loader_that_is_shipped_cannot_keep_yet),
+        CASE(the_loader_that_is_shipped_keeps_the_real_layers),
     };
     own_path = arguments[0];
     if (count > 1 && strcmp(arguments[1], WAITING_WORD) == 0) {

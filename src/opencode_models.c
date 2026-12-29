@@ -82,4 +82,4 @@ static cJSON *read_models(const spisor_program_asked_place *place, const cli_qui
 
 static const char *const WORDS[] = {"models", NULL};
 
-const spisor_program_question OPENCODE_MODELS = {WORDS, PATIENCE_MILLISECONDS, read_models, 0};
+const spisor_program_question OPENCODE_MODELS = {WORDS, PATIENCE_MILLISECONDS, read_models, 0, 1};

@@ -7,7 +7,8 @@
  * @file
  * What OpenCode's own commands tell of its background service, its sessions, its usage and its agents.
  *
- * @implNote Every command but that of the service starts the service where none runs.
+ * @implNote Every command but that of the service starts the service where none runs, which other windows of OpenCode may use
+ * by the time a page is left. So those go on then, and only that of the service is ended.
  */
 
 /** Asks where the service answers: its address, or null while none runs. */
@@ -25,7 +26,10 @@ extern const spisor_program_question OPENCODE_SESSION_DELETION;
 /** Asks for the last seven days, {sessions, tokens, cost}, cost in dollars as OpenCode counts it. */
 extern const spisor_program_question OPENCODE_USAGE;
 
-/** Asks for the agents that have a model of their own, [{name, model}]. */
+/**
+ * Asks for the agents, [{id, name, model, isSelectable}]: `model` is null for one without a model of its own, and a session
+ * can only begin with one that is selectable. OpenCode's own helpers are left out.
+ */
 extern const spisor_program_question OPENCODE_AGENTS;
 
 #endif

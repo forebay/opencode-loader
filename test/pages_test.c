@@ -58,7 +58,7 @@ static void expect_home(host_world *world) {
     program run;
     type_command(world, &run, ALONE, "", "xterm");
     expect_run(&run, 0, NULL, "oc alone");
-    expect_told(world, "home: sessions sign-ins models forebay/providers spisor/plugins\nclosed\n", "oc alone");
+    expect_told(world, "home: start sessions sign-ins models forebay/providers spisor/plugins\nclosed\n", "oc alone");
     program_free(&run);
 }
 
@@ -66,9 +66,9 @@ static void expect_home(host_world *world) {
 static void expect_no_page(host_world *world, const char *const *words, const char *kind, int code, const char *said) {
     program run;
     type_command(world, &run, words, "", kind);
-    expect_run(&run, code, said, said);
+    expect_run(&run, code, said, said == NULL ? "a start" : said);
     CHECK(strstr(run.err, NOT_A_KEY) == NULL && strstr(run.out, NOT_A_KEY) == NULL);
-    expect_told(world, "no page", said);
+    expect_told(world, "no page", "no page");
     program_free(&run);
 }
 
@@ -123,8 +123,8 @@ static void other_words_show_nothing_and_are_not_repeated(void) {
     expect_no_page(&world, NONE, "xterm", 2, "loader takes sessions, models, sign-ins, providers, accounts, plugins, or action");
     expect_no_page(&world, FOREIGN, "xterm", 2, "loader takes sessions, models, sign-ins, providers, accounts, plugins, or action");
     expect_no_page(&world, FURTHER, "xterm", 2, "loader takes sessions, models, sign-ins, providers, accounts, plugins, or action");
-    expect_no_page(&world, HANDED_OVER, "xterm", 1, "cannot start OpenCode yet");
-    expect_no_page(&world, ALONE, NULL, 1, "cannot start OpenCode yet");
+    expect_no_page(&world, HANDED_OVER, "xterm", 0, NULL);
+    expect_no_page(&world, ALONE, NULL, 0, NULL);
     finish_world(&world);
 }
 

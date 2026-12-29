@@ -4,6 +4,7 @@
 /** @file The page `home`: how OpenCode stands, and the way to every other page. */
 
 #include "page_question.h"
+#include "start_wish.h"
 #include "terminal/pages.h"
 
 #define HOME_PAGE "home"
@@ -30,10 +31,11 @@ typedef struct home_page {
     int was_changing;
     /** Whether the service was asked for once more after a command that starts it. */
     int is_service_told_anew;
+    start_wish *wish;
 } home_page;
 
-/** Makes page's program; binary, NULL for none, environment and home live until home_page_end. */
-void home_page_start(home_page *page, const char *binary, const cJSON *environment, const char *home);
+/** Makes page's program; wish, binary, NULL for none, environment and home live until home_page_end. */
+void home_page_start(home_page *page, start_wish *wish, const char *binary, const cJSON *environment, const char *home);
 
 void home_page_end(home_page *page);
 

@@ -14,6 +14,7 @@
 #include "sessions_page.h"
 #include "said_errors.h"
 #include "spisor/json_allocation.h"
+#include "settled_question.h"
 
 /**
  * @file
@@ -44,9 +45,23 @@ typedef struct scene {
     spisor_program_page_table table;
     page_book book;
     cJSON *environment;
+    start_wish wish;
+    int times_left;
 } scene;
 
 static scene now;
+
+static void leave_pages(void *context) {
+    ((scene *)context)->times_left++;
+}
+
+/** Expects that OpenCode is to be started with words, texts as JSON, or with nothing yet for NULL. */
+static void expect_wish(const char *words) {
+    char *wished = cJSON_PrintUnformatted(now.wish.words);
+    check_text(wished == NULL ? "(none)" : wished, words == NULL ? "(none)" : words, "what is started");
+    CHECK(now.times_left == (words == NULL ? 0 : 1));
+    cJSON_free(wished);
+}
 
 static void remove_told(const char *name) {
     static const char *const ENDINGS[] = {".out", ".err", ".code", ".hang", ".started", ".go"};
@@ -97,8 +112,9 @@ static void start_scene(const char *service) {
     memset(&now, 0, sizeof now);
     now.environment = cJSON_CreateObject();
     cJSON_AddStringToObject(now.environment, "TOLD_APPLICATION_FOLDER", SCRATCH_PATH);
-    home_page_start(&now.home, OPENCODE_PATH, now.environment, SCRATCH_PATH);
-    sessions_page_start(&now.sessions, OPENCODE_PATH, now.environment);
+    now.wish = (start_wish){leave_pages, &now, NULL};
+    home_page_start(&now.home, &now.wish, OPENCODE_PATH, now.environment, SCRATCH_PATH);
+    sessions_page_start(&now.sessions, &now.wish, OPENCODE_PATH, now.environment);
     book_start(&now.book);
     now.book.writer.key = take_key;
     now.home.writer = now.sessions.writer = &now.book.writer;
@@ -109,10 +125,15 @@ static void start_scene(const char *service) {
 }
 
 static void end_scene_with_patience(unsigned patience_milliseconds) {
+    for (int index = 0; index < HOME_QUESTION_COUNT; index++) {
+        settle_question(&now.home.questions[index]);
+    }
+    settle_question(&now.sessions.list);
     book_end(&now.book);
     home_page_end(&now.home);
     sessions_page_end(&now.sessions, patience_milliseconds);
     cJSON_Delete(now.environment);
+    cJSON_Delete(now.wish.words);
 }
 
 static void end_scene(void) {
@@ -144,13 +165,35 @@ static void home_tells_how_opencode_stands(void) {
     wait_until_told("row Sign-ins | 1 sign-in\n");
     wait_until_told("told Last 7 days | 38 sessions, 5.1 M tokens, $6.20 as OpenCode counts it\n");
     book_expect(&now.book, "told Background service | running at " ADDRESS ", shared by all windows\n");
-    book_expect(&now.book, "told Start | cloud/big\n");
-    book_expect(&now.book, "told Continue | \"Repair the pump test\", 18 minutes ago\n");
-    book_expect(&now.book, "text oc cannot start OpenCode yet. `opencode` starts it, and `opencode --continue` takes up the last session.\n");
+    book_expect(&now.book, "row Start | cloud/big | A project's own settings may name another model.\n");
+    book_expect(&now.book, "row Continue | \"Repair the pump test\", 18 minutes ago\n");
+    book_expect_keys(&now.book, "start", "enter start");
+    book_expect_keys(&now.book, "continue", "enter go on with it");
     book_expect(&now.book, "row Sessions | 3 for this folder\n");
     book_expect(&now.book, "heading Agents with a model of their own\n");
     book_expect_not(&now.book, "build");
     book_expect_not(&now.book, "cloud/small");
+    end_scene();
+}
+
+static void continue_goes_on_with_the_session_it_tells(void) {
+    start_scene(ADDRESS "\n");
+    book_open(&now.book, HOME_PAGE);
+    wait_until_told("row Continue");
+    expect_wish(NULL);
+    book_choose(&now.book, "continue");
+    expect_wish("[\"--session\",\"ses_1\"]");
+    end_scene();
+}
+
+/** OpenCode would read the id as an option. */
+static void continue_leaves_an_id_like_an_option_to_opencode(void) {
+    start_scene(ADDRESS "\n");
+    write_file(SESSIONS ".out", "[{\"id\": \"--help\", \"title\": \"odd\", \"updated\": 1}]");
+    book_open(&now.book, HOME_PAGE);
+    wait_until_told("row Continue");
+    book_choose(&now.book, "continue");
+    expect_wish("[\"--continue\"]");
     end_scene();
 }
 
@@ -182,7 +225,7 @@ static void a_command_that_fails_is_told_beside_the_others(void) {
     book_expect(&now.book, "row Sessions | OpenCode did not answer");
     book_expect(&now.book, "opencode session list failed: the port is taken");
     book_expect(&now.book, "opencode stats answered in a form oc does not know");
-    book_expect_not(&now.book, "told Continue");
+    book_expect_not(&now.book, "row Continue");
     end_scene();
 }
 
@@ -190,7 +233,7 @@ static void settings_that_cannot_be_read_are_told(void) {
     start_scene(ADDRESS "\n");
     write_file(SECOND, "{\"model\": ");
     book_open(&now.book, HOME_PAGE);
-    book_expect(&now.book, "told Start | its settings could not be read\n");
+    book_expect(&now.book, "row Start | its settings could not be read | ");
     book_expect(&now.book, SECOND);
     end_scene();
 }
@@ -266,25 +309,62 @@ static void open_sessions(void) {
     wait_until_told("row Repair the pump test | 18 minutes ago\n");
 }
 
+static void a_session_is_gone_on_with(void) {
+    start_scene(ADDRESS "\n");
+    open_sessions();
+    book_expect_keys(&now.book, "ses_2", "enter go on with it, d delete");
+    book_choose(&now.book, "ses_2");
+    expect_wish("[\"--session\",\"ses_2\"]");
+    expect_file("calls", SESSIONS_CALL, "nothing was asked for it");
+    end_scene();
+}
+
+static void a_session_that_is_being_deleted_is_not_gone_on_with(void) {
+    start_scene(ADDRESS "\n");
+    open_sessions();
+    write_file(DELETION ".hang", "");
+    book_press(&now.book, "ses_2", "d");
+    book_choose(&now.book, "delete");
+    book_choose(&now.book, "ses_2");
+    expect_wish(NULL);
+    write_file(DELETION ".go", "");
+    wait_until_told("status Deleted \"Prune the trees\".");
+    end_scene();
+}
+
+static void sessions_that_read_the_same_are_told_apart_by_their_id(void) {
+    start_scene(ADDRESS "\n");
+    write_file(SESSIONS ".out", "[{\"id\": \"ses_abcdef123456\", \"title\": \"one\", \"updated\": 1}, "
+                                "{\"id\": \"ses_b\", \"title\": \"one\", \"updated\": 2}, "
+                                "{\"id\": \"ses_c\", \"title\": \"two\", \"updated\": 1}]");
+    book_open(&now.book, SESSIONS_PAGE);
+    wait_until_told("row one (its id ends in 123456) | ");
+    book_expect(&now.book, "row one (its id ends in ses_b) | ");
+    book_expect(&now.book, "row two | ");
+    book_press(&now.book, "ses_b", "d");
+    book_expect(&now.book, "text Delete \"one (its id ends in ses_b)\", last used ");
+    end_scene();
+}
+
 static void a_session_is_deleted_once_the_user_said_so(void) {
     start_scene(ADDRESS "\n");
     open_sessions();
     book_expect(&now.book, "row Prune the trees | 1 hour ago\nrow Untitled session | 2 hours ago\n");
-    book_press(&now.book, "ses_2", "enter");
+    book_press(&now.book, "ses_2", "d");
     check_text(book_page(&now.book), SESSIONS_PAGE "/delete", "the question");
     book_expect(&now.book, "text Delete \"Prune the trees\", last used 1 hour ago?\n");
     book_expect(&now.book, "text It may be open in another window, which OpenCode does not say.\n");
     book_expect(&now.book, "row Keep it\nrow Delete it\n");
     book_choose(&now.book, "keep");
     check_text(book_page(&now.book), SESSIONS_PAGE, "back");
-    book_press(&now.book, "ses_2", "enter");
+    book_press(&now.book, "ses_2", "d");
     book_escape(&now.book);
     expect_file("calls", SESSIONS_CALL, "nothing was deleted");
     write_file(DELETION ".hang", "");
-    book_press(&now.book, "ses_2", "enter");
+    book_press(&now.book, "ses_2", "d");
     book_choose(&now.book, "delete");
     book_expect(&now.book, "status Deleting \"Prune the trees\".");
-    book_press(&now.book, "ses_1", "enter");
+    book_press(&now.book, "ses_1", "d");
     check_text(book_page(&now.book), SESSIONS_PAGE, "one at a time");
     tell_sessions(1);
     write_file(DELETION ".go", "");
@@ -300,7 +380,7 @@ static void a_deletion_that_fails_is_told(void) {
     open_sessions();
     write_file(DELETION ".code", "1");
     write_file(DELETION ".err", "Session not found\n");
-    book_press(&now.book, "ses_2", "enter");
+    book_press(&now.book, "ses_2", "d");
     book_choose(&now.book, "delete");
     wait_until_told("status opencode session delete failed: Session not found.");
     CHECK(now.book.status_role == TERMINAL_ROLE_DANGER_TEXT);
@@ -317,7 +397,7 @@ static void home_is_told_anew_once_a_deletion_ended_behind_it(void) {
     now.home.changing = &now.sessions;
     open_sessions_from_home();
     write_file(DELETION ".hang", "");
-    book_press(&now.book, "ses_2", "enter");
+    book_press(&now.book, "ses_2", "d");
     book_choose(&now.book, "delete");
     wait_for_file(DELETION ".started");
     book_escape(&now.book);
@@ -335,7 +415,7 @@ static void end_during_a_deletion(unsigned patience_milliseconds, int is_let_go,
     start_scene(ADDRESS "\n");
     open_sessions();
     write_file(DELETION ".hang", "");
-    book_press(&now.book, "ses_2", "enter");
+    book_press(&now.book, "ses_2", "d");
     book_choose(&now.book, "delete");
     wait_for_file(DELETION ".started");
     if (is_let_go) {
@@ -348,13 +428,15 @@ static void end_during_a_deletion(unsigned patience_milliseconds, int is_let_go,
         fprintf(stderr, "it was not said `%s`:\n%s", expected, said);
         check_failures++;
     }
+    write_file(DELETION ".go", "");
 }
 
 static void a_run_that_ends_during_a_deletion_says_what_came_of_it(void) {
     end_during_a_deletion(1500, 0, "oc: Deleting \"Prune the trees\" is not done yet. oc waits for OpenCode.\n"
-                                   "oc: It was not done in time and is ended now. Look at the list again to see how it is.\n");
+                                   "oc: It was not done in time, and OpenCode goes on with it by itself. Look at the list again to "
+                                   "see how it is.\n");
     end_during_a_deletion(60000, 1, "oc: Deleted \"Prune the trees\".\n");
-    end_during_a_deletion(0, 0, "oc: It was not done in time and is ended now.");
+    end_during_a_deletion(0, 0, "oc: It was not done in time, and OpenCode goes on with it by itself.");
 }
 
 /** A list asked for while the deletion ran still has what was deleted. */
@@ -362,7 +444,7 @@ static void a_list_that_is_asked_for_during_a_deletion_does_not_stay(void) {
     start_scene(ADDRESS "\n");
     open_sessions();
     write_file(DELETION ".hang", "");
-    book_press(&now.book, "ses_2", "enter");
+    book_press(&now.book, "ses_2", "d");
     book_choose(&now.book, "delete");
     wait_for_file(DELETION ".started");
     remove_told(SESSIONS);
@@ -410,6 +492,12 @@ static void an_id_that_looks_like_an_option_has_no_key(void) {
     book_open(&now.book, SESSIONS_PAGE);
     wait_until_told("told odd | ");
     book_expect(&now.book, "told none | ");
+    static const char *const KEYS[] = {"enter", "d"};
+    for (size_t index = 0; index < sizeof KEYS / sizeof *KEYS; index++) {
+        CHECK(now.book.program->chosen(now.book.program->context, SESSIONS_PAGE, "--help", KEYS[index]) == SPISOR_OK);
+    }
+    CHECK(now.book.asked_count == 0);
+    expect_wish(NULL);
     end_scene();
 }
 
@@ -456,6 +544,11 @@ int main(void) {
     spisor_json_use_library_allocator();
     int64_t blocks = spisor_memory_live_blocks();
     home_tells_how_opencode_stands();
+    continue_goes_on_with_the_session_it_tells();
+    continue_leaves_an_id_like_an_option_to_opencode();
+    a_session_is_gone_on_with();
+    a_session_that_is_being_deleted_is_not_gone_on_with();
+    sessions_that_read_the_same_are_told_apart_by_their_id();
     nothing_starts_the_service_before_the_page_stands();
     a_command_that_fails_is_told_beside_the_others();
     settings_that_cannot_be_read_are_told();

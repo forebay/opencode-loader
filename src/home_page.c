@@ -15,12 +15,11 @@
 #include "sign_ins_page.h"
 #include "spisor/allocation.h"
 #include "spisor/definition.h"
+#include "start_page.h"
 
 #define ENTER_KEY "enter"
 #define AGAIN_KEY "r"
-#define CANNOT_START                                                                                          \
-    LOADER_COMMAND " cannot start OpenCode yet. `" OPENCODE_BINARY "` starts it, and `" OPENCODE_BINARY       \
-                   " --continue` takes up the last session."
+#define CONTINUE_ROW "continue"
 #define WORDS_SIZE 128
 
 static const spisor_program_question *const QUESTIONS[HOME_QUESTION_COUNT] = {
@@ -148,17 +147,23 @@ static const char *sign_ins_said(const cJSON *sign_ins, char text[WORDS_SIZE]) {
 
 /* The rows. */
 
-static void tell_row(const terminal_writer *writer, const char *id, const char *label, terminal_cell cell, const char *about) {
-    static const terminal_key OPEN = {ENTER_KEY, "open"};
+/** Tells a row whose Enter does what does says; id NULL for one the cursor is never on. */
+static void tell_row_that(const terminal_writer *writer, const char *id, const char *label, terminal_cell cell,
+                          const char *about, const char *does) {
+    const terminal_key take = {ENTER_KEY, does};
     terminal_row row = SPISOR_INIT(terminal_row);
     row.id = id;
     row.label = label;
     row.cells = &cell;
     row.cell_count = 1;
     row.about = about;
-    row.keys = &OPEN;
+    row.keys = &take;
     row.key_count = id == NULL ? 0 : 1;
     writer->row(writer->context, &row);
+}
+
+static void tell_row(const terminal_writer *writer, const char *id, const char *label, terminal_cell cell, const char *about) {
+    tell_row_that(writer, id, label, cell, about, "open");
 }
 
 /**
@@ -203,7 +208,6 @@ static void tell_reasons(const terminal_writer *writer, const home_answers known
     if (start->unread != NULL) {
         writer->text(writer->context, start->unread, TERMINAL_ROLE_WARNING_TEXT);
     }
-    writer->text(writer->context, CANNOT_START, TERMINAL_ROLE_TEXT_MUTED);
 }
 
 static void tell_start(const terminal_writer *writer, const home_start *start) {
@@ -212,7 +216,7 @@ static void tell_start(const terminal_writer *writer, const home_start *start) {
     if (start->unread != NULL) {
         cell = (terminal_cell){"its settings could not be read", TERMINAL_ROLE_WARNING_TEXT};
     }
-    tell_row(writer, NULL, "Start", cell, NULL);
+    tell_row_that(writer, START_PAGE, "Start", cell, "A project's own settings may name another model.", "start");
 }
 
 /** Tells the session that was used last, nothing where there is none; 0 when memory runs out. */
@@ -228,7 +232,7 @@ static int tell_continue(const terminal_writer *writer, const cJSON *sessions) {
     if (said == NULL) {
         return 0;
     }
-    tell_row(writer, NULL, "Continue", (terminal_cell){said, TERMINAL_ROLE_TEXT}, NULL);
+    tell_row_that(writer, CONTINUE_ROW, "Continue", (terminal_cell){said, TERMINAL_ROLE_TEXT}, NULL, "go on with it");
     spisor_memory_release(said);
     return 1;
 }
@@ -239,11 +243,33 @@ static void tell_column(const terminal_writer *writer, const char *label) {
     writer->column(writer->context, &column);
 }
 
+static const char *own_model(const cJSON *agent) {
+    return cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(agent, "model"));
+}
+
+static int has_own_models(const cJSON *agents) {
+    const cJSON *agent;
+    cJSON_ArrayForEach(agent, agents) {
+        if (own_model(agent) != NULL) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void tell_agent(const terminal_writer *writer, const cJSON *agent) {
+    const char *model = own_model(agent);
+    const char *name = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(agent, "name"));
+    if (model != NULL) {
+        tell_row(writer, NULL, name, (terminal_cell){model, TERMINAL_ROLE_TEXT}, NULL);
+    }
+}
+
 static void tell_agents(const terminal_writer *writer, const spisor_program_answer *known) {
     const cJSON *agents = page_question_value(known);
     const cJSON *agent;
     int has_failed = known->state == SPISOR_PROGRAM_ASKING_FAILED;
-    if (cJSON_GetArraySize(agents) == 0 && !has_failed) {
+    if (!has_own_models(agents) && !has_failed) {
         return;
     }
     writer->heading(writer->context, "Agents with a model of their own");
@@ -253,9 +279,7 @@ static void tell_agents(const terminal_writer *writer, const spisor_program_answ
     tell_column(writer, "Agent");
     tell_column(writer, "Model");
     cJSON_ArrayForEach(agent, agents) {
-        const char *model = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(agent, "model"));
-        const char *name = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(agent, "name"));
-        tell_row(writer, NULL, name, (terminal_cell){model, TERMINAL_ROLE_TEXT}, NULL);
+        tell_agent(writer, agent);
     }
 }
 
@@ -317,6 +341,19 @@ static spisor_status tell(void *context, const char *name) {
     return is_whole ? SPISOR_OK : SPISOR_OUT_OF_MEMORY;
 }
 
+/** Has OpenCode go on with the session that was used last; 0 when memory runs out. */
+static int continue_last(home_page *page) {
+    spisor_program_answer known;
+    if (!page_question_look(&page->questions[HOME_SESSIONS], &known)) {
+        return 0;
+    }
+    const cJSON *last = cJSON_GetArrayItem(page_question_value(&known), 0);
+    int is_whole = last == NULL ||
+                   wish_session(page->wish, cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(last, "id")));
+    spisor_program_free_answer(&known);
+    return is_whole;
+}
+
 static spisor_status chosen(void *context, const char *name, const char *row, const char *key) {
     home_page *page = context;
     if (strcmp(name, HOME_PAGE) != 0) {
@@ -327,6 +364,9 @@ static spisor_status chosen(void *context, const char *name, const char *row, co
     }
     if (strcmp(key, ENTER_KEY) != 0) {
         return SPISOR_OK;
+    }
+    if (strcmp(row, CONTINUE_ROW) == 0) {
+        return continue_last(page) ? SPISOR_OK : SPISOR_OUT_OF_MEMORY;
     }
     ask_anew(page);
     return page->writer->go(page->writer->context, row);
@@ -357,8 +397,9 @@ static void take_answer(void *context) {
     page->writer->changed(page->writer->context);
 }
 
-void home_page_start(home_page *page, const char *binary, const cJSON *environment, const char *home) {
+void home_page_start(home_page *page, start_wish *wish, const char *binary, const cJSON *environment, const char *home) {
     memset(page, 0, sizeof *page);
+    page->wish = wish;
     page->home = home;
     page->opencode = (spisor_program_asked_place){binary, environment, NULL, page, take_answer};
     page->program = (terminal_program){(uint32_t)sizeof page->program, page, tell, chosen, filled, left, draw};

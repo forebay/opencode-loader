@@ -9,7 +9,7 @@ const terminal_program *shared_pages_prepare(void *context, cJSON **refusal) {
     shared_pages *pages = context;
     pages->environment = spisor_program_environment(pages->loader);
     int is_found = (pages->ui = spisor_program_service(pages->loader, "ui", 1, refusal)) != NULL &&
-                   (pages->processes = spisor_program_service(pages->loader, "processes", 2, refusal)) != NULL &&
+                   (pages->processes = spisor_program_service(pages->loader, "processes.2", 1, refusal)) != NULL &&
                    (pages->places = spisor_program_service(pages->loader, "places", 1, refusal)) != NULL &&
                    (pages->plugin_service = spisor_program_service(pages->loader, "pages.0", 1, refusal)) != NULL &&
                    (pages->provider_service = spisor_program_service(pages->loader, "forebay.pages.0", 1, refusal)) != NULL;
