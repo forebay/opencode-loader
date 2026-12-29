@@ -6,9 +6,11 @@
 #include "cli/refusal.h"
 #include "cli/words.h"
 #include "find_command.h"
+#include "home_page.h"
 #include "models_page.h"
 #include "open_pages.h"
 #include "opencode.h"
+#include "sessions_page.h"
 #include "shared_pages.h"
 #include "sign_ins_page.h"
 
@@ -47,7 +49,8 @@ static const char *page_of_word(const char *word) {
     static const struct {
         const char *word;
         const char *page;
-    } PAGES[] = {{"models", MODELS_PAGE},
+    } PAGES[] = {{"sessions", SESSIONS_PAGE},
+                 {"models", MODELS_PAGE},
                  {"sign-ins", SIGN_INS_PAGE},
                  {"providers", PROVIDER_PAGES "providers"},
                  {"accounts", PROVIDER_PAGES "accounts"},
@@ -60,18 +63,26 @@ static const char *page_of_word(const char *word) {
     return NULL;
 }
 
+static int refuse_unseen(spisor_program *program) {
+    (void)program;
+    return cli_misuse("loader shows pages, which needs a terminal that can be drawn on and a library that draws");
+}
+
 /** @implNote What was typed is not repeated, since it may be a secret. */
 static int run_loader_words(spisor_program *program, int count, char **words) {
     if (count > 0 && strcmp(words[0], ACTION_WORD) == 0) {
         return spisor_program_action(program, count - 1, words + 1);
     }
     const char *page = count == 1 ? page_of_word(words[0]) : NULL;
-    return page != NULL ? opencode_show_page(program, page)
-                        : cli_misuse(LOADER_WORD " takes models, sign-ins, providers, accounts, plugins, or " ACTION_WORD
+    return page != NULL ? opencode_show_page(program, page, refuse_unseen)
+                        : cli_misuse(LOADER_WORD " takes sessions, models, sign-ins, providers, accounts, plugins, or " ACTION_WORD
                                                  " with a plugin and its action");
 }
 
 int opencode_open(spisor_program *program, int count, char **words) {
     int is_for_loader = count > 0 && strcmp(words[0], LOADER_WORD) == 0;
-    return is_for_loader ? run_loader_words(program, count - 1, words + 1) : refuse_to_start(program);
+    if (is_for_loader) {
+        return run_loader_words(program, count - 1, words + 1);
+    }
+    return count == 0 ? opencode_show_page(program, HOME_PAGE, refuse_to_start) : refuse_to_start(program);
 }
