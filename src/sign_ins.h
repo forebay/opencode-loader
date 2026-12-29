@@ -21,7 +21,14 @@ extern const spisor_program_question OPENCODE_ACCOUNT_SWITCH;
 /** Whether sign_in is a saved account that sign_in_words can name to OpenCode. */
 int can_name_account(const cJSON *sign_in);
 
-/** The service and the account of sign_in, for OPENCODE_ACCOUNT_SWITCH, freed by the caller; NULL when memory runs out. */
+/**
+ * Has OpenCode forget a saved account, asked with sign_in_words; true once it did.
+ *
+ * @implNote From 2.6.7 on it also has the provider end the sign-in, where that offers a way.
+ */
+extern const spisor_program_question OPENCODE_SIGN_OUT;
+
+/** The service and the account of sign_in, for the two above, freed by the caller; NULL when memory runs out. */
 cJSON *sign_in_words(const cJSON *sign_in);
 
 #endif

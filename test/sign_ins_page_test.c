@@ -14,6 +14,7 @@
 
 #define LIST "auth-list"
 #define SWITCH "auth-switch-openrouter-cred_02"
+#define LOGOUT "auth-logout-openrouter-cred_02"
 #define ANSWERS LIST ".out"
 #define LOGIN "auth-login"
 #define WAY_IN "sign-in"
@@ -24,7 +25,9 @@
 #define TWO_ACCOUNTS "[" SERVICE("anthropic", "Anthropic", SAVED("cred_09", "sub", "oauth")) ", "                          \
                      SERVICE("openrouter", "OpenRouter", WORK ", " PERSONAL ", {\"type\": \"env\", \"name\": \"OPENROUTER_API_KEY\"}") "]"
 #define SWITCHED "[" SERVICE("openrouter", "OpenRouter", PERSONAL ", " WORK) "]"
+#define ONE_LEFT "[" SERVICE("openrouter", "OpenRouter", WORK) "]"
 #define SECOND_ROW "openrouter cred_02"
+#define SIGN_OUT_KEY "o"
 
 typedef struct scene {
     sign_ins_page page;
@@ -67,6 +70,7 @@ static spisor_status await_key(void *context, const char *words) {
 static void start_scene(const char *answer) {
     static const char *const TOLD[] = {"calls",         LIST ".err",    LIST ".code",      LIST ".hang",  LIST ".started", LIST ".go",
                                        SWITCH ".out",   SWITCH ".err",  SWITCH ".code",    SWITCH ".hang", SWITCH ".started", SWITCH ".go",
+                                       LOGOUT ".out",   LOGOUT ".err",  LOGOUT ".code",    LOGOUT ".hang", LOGOUT ".started", LOGOUT ".go",
                                        LOGIN ".code"};
     for (size_t index = 0; index < sizeof TOLD / sizeof *TOLD; index++) {
         remove_told(TOLD[index]);
@@ -104,11 +108,13 @@ static void each_sign_in_is_told_with_the_one_in_use(void) {
     write_file(LIST ".go", "");
     book_wait(&now.book);
     book_expect_not(&now.book, "Asking OpenCode");
-    book_expect(&now.book, "told Anthropic | sub | the browser | in use\n");
-    book_expect(&now.book, "told OpenRouter | work | an API key | in use\n");
+    book_expect(&now.book, "row Anthropic | sub | the browser | in use\n");
+    book_expect(&now.book, "row OpenRouter | work | an API key | in use\n");
     book_expect(&now.book, "row OpenRouter | personal | an API key | \n");
+    book_expect(&now.book, "text OpenCode cannot sign out of a variable of your system. Take it out there for that.\n");
     book_expect(&now.book, "told OpenRouter | OPENROUTER_API_KEY | a variable of your system | \n");
-    book_expect_keys(&now.book, SECOND_ROW, "enter use this account");
+    book_expect_keys(&now.book, SECOND_ROW, "enter use this account, o sign out");
+    book_expect_keys(&now.book, "openrouter cred_01", "enter sign out");
     expect_file("calls", "auth list --format json\n", "what OpenCode was asked");
     end_scene();
 }
@@ -124,8 +130,8 @@ static void another_account_is_used_once_opencode_did_it(void) {
     book_wait(&now.book);
     book_expect(&now.book, "status OpenCode uses personal for OpenRouter from its next request on, in windows that are open too.");
     book_wait(&now.book);
-    book_expect(&now.book, "told OpenRouter | personal | an API key | in use\n");
-    book_expect_keys(&now.book, "openrouter cred_01", "enter use this account");
+    book_expect(&now.book, "row OpenRouter | personal | an API key | in use\n");
+    book_expect_keys(&now.book, "openrouter cred_01", "enter use this account, o sign out");
     expect_file("calls", "auth list --format json\nauth switch openrouter cred_02\nauth list --format json\n",
                 "it was switched once");
     end_scene();
@@ -140,7 +146,7 @@ static void expect_unswitched(const char *output, const char *errors, const char
     book_wait(&now.book);
     book_expect(&now.book, said);
     CHECK(now.book.status_role == TERMINAL_ROLE_DANGER_TEXT);
-    book_expect(&now.book, "told OpenRouter | work | an API key | in use\n");
+    book_expect(&now.book, "row OpenRouter | work | an API key | in use\n");
     end_scene();
 }
 
@@ -165,13 +171,61 @@ static void a_switch_goes_on_beside_a_page_that_is_left(void) {
     end_scene();
 }
 
+static void an_account_is_signed_out_once_the_user_said_so(void) {
+    open_answered(TWO_ACCOUNTS);
+    book_press(&now.book, SECOND_ROW, SIGN_OUT_KEY);
+    check_text(book_page(&now.book), SIGN_INS_PAGE "/sign-out", "the question");
+    book_expect(&now.book, "text Sign out of personal for OpenRouter?");
+    CHECK(strstr(now.book.sheet, "Stay signed in") < strstr(now.book.sheet, "row Sign out"));
+    book_choose(&now.book, "keep");
+    check_text(book_page(&now.book), SIGN_INS_PAGE, "back on the list");
+    expect_file("calls", "auth list --format json\n", "nobody was signed out");
+    book_press(&now.book, SECOND_ROW, SIGN_OUT_KEY);
+    write_file(LOGOUT ".hang", "");
+    book_choose(&now.book, "sign-out");
+    book_expect(&now.book, "status Signing out of personal for OpenRouter.");
+    book_choose(&now.book, SECOND_ROW);
+    write_file(ANSWERS, ONE_LEFT);
+    write_file(LOGOUT ".go", "");
+    book_wait(&now.book);
+    book_expect(&now.book, "status Signed out of personal for OpenRouter.");
+    book_wait(&now.book);
+    book_expect_not(&now.book, "| personal |");
+    expect_file("calls", "auth list --format json\nauth logout openrouter cred_02\nauth list --format json\n",
+                "it was signed out once and nothing else done beside");
+    end_scene();
+}
+
+static void the_account_in_use_is_asked_about_by_enter(void) {
+    open_answered(TWO_ACCOUNTS);
+    book_choose(&now.book, "openrouter cred_01");
+    book_expect(&now.book, "text Sign out of work for OpenRouter?");
+    book_escape(&now.book);
+    check_text(book_page(&now.book), SIGN_INS_PAGE, "back on the list");
+    expect_file("calls", "auth list --format json\n", "nobody was signed out");
+    end_scene();
+}
+
+static void a_sign_out_that_fails_says_why(void) {
+    open_answered(TWO_ACCOUNTS);
+    write_file(LOGOUT ".out", "x  The provider did not answer\r\n");
+    write_file(LOGOUT ".code", "1");
+    book_press(&now.book, SECOND_ROW, SIGN_OUT_KEY);
+    book_choose(&now.book, "sign-out");
+    book_wait(&now.book);
+    book_expect(&now.book, "status opencode auth logout failed: The provider did not answer. Run `opencode auth logout`");
+    CHECK(now.book.status_role == TERMINAL_ROLE_DANGER_TEXT);
+    book_expect(&now.book, "row OpenRouter | personal |");
+    end_scene();
+}
+
 static void a_sign_in_has_the_terminal_and_the_list_is_asked_anew(void) {
     open_answered("[]\n");
     book_expect_keys(&now.book, WAY_IN, "enter sign in");
     write_file(ANSWERS, SWITCHED);
     book_choose(&now.book, WAY_IN);
     book_wait(&now.book);
-    book_expect(&now.book, "told OpenRouter | personal | an API key | in use\n");
+    book_expect(&now.book, "row OpenRouter | personal | an API key | in use\n");
     book_expect_id(&now.book, WAY_IN);
     CHECK(now.hand_overs == 1 && now.awaited_keys == 0);
     expect_file("calls", "auth list --format json\nauth login\nauth list --format json\n", "what OpenCode was asked");
@@ -184,7 +238,7 @@ static void a_sign_in_that_was_given_up_leads_back_to_the_page(void) {
     write_file(LOGIN ".code", "130");
     book_choose(&now.book, WAY_IN);
     book_wait(&now.book);
-    book_expect(&now.book, "told Anthropic | sub |");
+    book_expect(&now.book, "row Anthropic | sub |");
     CHECK(now.hand_overs == 1 && now.awaited_keys == 1);
     expect_file("calls", "auth list --format json\nauth login\nauth list --format json\n", "what OpenCode was asked");
     end_scene();
@@ -210,7 +264,7 @@ static void the_list_is_asked_for_again(void) {
     open_answered(TWO_ACCOUNTS);
     write_file(ANSWERS, SWITCHED);
     book_tell(&now.book);
-    book_expect(&now.book, "told Anthropic");
+    book_expect(&now.book, "row Anthropic");
     book_press(&now.book, SECOND_ROW, "r");
     book_wait(&now.book);
     book_expect_not(&now.book, "Anthropic");
@@ -218,7 +272,7 @@ static void the_list_is_asked_for_again(void) {
     book_escape(&now.book);
     book_open(&now.book, SIGN_INS_PAGE);
     book_wait(&now.book);
-    book_expect(&now.book, "told Anthropic");
+    book_expect(&now.book, "row Anthropic");
     end_scene();
 }
 
@@ -230,7 +284,7 @@ static void a_list_that_fails_keeps_what_was_known(void) {
     book_press(&now.book, SECOND_ROW, "r");
     book_wait(&now.book);
     book_expect(&now.book, "text opencode auth list failed: Managed service port 1 is already in use. Run `opencode auth list`");
-    book_expect(&now.book, "told Anthropic | sub |");
+    book_expect(&now.book, "row Anthropic | sub |");
     end_scene();
 }
 
@@ -245,13 +299,13 @@ static void no_sign_in_and_an_unknown_form_are_told(void) {
     expect_answer_told("{\"data\": []}", "text opencode auth list answered in a form oc does not know. See your sign-ins");
     expect_answer_told("[{\"id\": \"plum\"}]", "answered in a form oc does not know");
     expect_answer_told("[" SERVICE("plum", "Plum", "{\"type\": \"credential\", \"label\": \"x\"}, " WORK) "]", "row Plum | work |");
-    expect_answer_told("[" SERVICE("plum", "Plum", SAVED("cred_1", "x", "passkey")) "]", "told Plum | x | passkey | in use");
+    expect_answer_told("[" SERVICE("plum", "Plum", SAVED("cred_1", "x", "passkey")) "]", "row Plum | x | passkey | in use");
 }
 
 static void an_account_that_is_told_twice_is_listed_and_used_once(void) {
     open_answered("[" SERVICE("openrouter", "OpenRouter", WORK ", " PERSONAL ", " PERSONAL) "]");
     book_expect(&now.book, "row OpenRouter | personal | an API key | \n");
-    CHECK(now.book.id_count == 2);
+    CHECK(now.book.id_count == 3);
     book_choose(&now.book, SECOND_ROW);
     book_wait(&now.book);
     book_expect(&now.book, "status OpenCode uses personal for OpenRouter");
@@ -316,6 +370,9 @@ int main(void) {
     another_account_is_used_once_opencode_did_it();
     a_switch_that_fails_says_why();
     a_switch_goes_on_beside_a_page_that_is_left();
+    an_account_is_signed_out_once_the_user_said_so();
+    the_account_in_use_is_asked_about_by_enter();
+    a_sign_out_that_fails_says_why();
     a_sign_in_has_the_terminal_and_the_list_is_asked_anew();
     a_sign_in_that_was_given_up_leads_back_to_the_page();
     a_sign_in_that_cannot_start_says_so();
