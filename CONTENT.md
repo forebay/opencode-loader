@@ -52,7 +52,9 @@ program can do all of it, and what gets installed is still the file.
   has, in the terminal, and `oc loader action <plugin> <action>` runs what a plugin offers. `oc loader models` shows the
   model OpenCode starts with and sets it to one of your providers' models or of those OpenCode offers by itself. It
   writes `model` in your own `opencode.json` or `opencode.jsonc` and leaves the rest of the file, with your comments, as
-  it is. It cannot start
+  it is. `oc loader sign-ins` shows where you are signed in with OpenCode and which account of a service it uses, and has
+  it use another one. To sign in to a provider it hands the terminal to `opencode auth login` and comes back once that
+  ended. It asks OpenCode's own commands for all of that and reads no key or token. It cannot start
   OpenCode yet, and it cannot run the providers that live beside it. Both end with an error that says so, and no build
   makes a bundle of it unless asked.
 - `entry/spisor.js` is that file. What it has to know of the install, the program writes before it as the constant
