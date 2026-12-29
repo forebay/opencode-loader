@@ -116,6 +116,8 @@ static int refuse_unknown_front_door(void) {
 /* The version. */
 
 #define STOP_LOOK_MILLISECONDS 50
+/** How long a wait may be before nothing said looks like a program that hangs. */
+#define SILENT_MILLISECONDS 2000
 
 static void overlook(void *context) {
     (void)context;
@@ -123,7 +125,12 @@ static void overlook(void *context) {
 
 /** Waits for the version, or for a stop. */
 static void wait_for_version(const opencode_start *start) {
+    unsigned waited = 0;
     while (!spisor_program_wait_for_asker(start->version, STOP_LOOK_MILLISECONDS) && cli_stop_code() == 0) {
+        waited += STOP_LOOK_MILLISECONDS;
+        if (waited == SILENT_MILLISECONDS) {
+            spisor_program_say_passing(start->program, "OpenCode has not said yet which version it is, still waiting", NULL);
+        }
     }
 }
 
