@@ -797,7 +797,12 @@ const scenarios: Record<string, () => Promise<object>> = {
     await until(() => held!.isOutdated === true);
     const first = await folder.asked(OURS);
     await pause(4000);
-    return { ...first, later: (await folder.asked(OURS)).outcome };
+    const later = (await folder.asked(OURS)).outcome;
+    const looks: string[] = (globalThis as { modelLooks?: string[] }).modelLooks ?? [];
+    looks.length = 0;
+    folder.configured = OWN;
+    await pause(100);
+    return { ...first, later, looks };
   },
   /** A prompt whose host ended by itself once it was up. */
   async endedByItself() {
