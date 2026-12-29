@@ -62,8 +62,9 @@ static cJSON *read_items(const cli_quiet_answer *answer, const char *command, in
         *refusal = unknown_form(command);
     }
     cJSON *items = is_known_form ? cJSON_CreateArray() : NULL;
+    const cJSON *known = is_known_form ? said : NULL;
     int is_whole = items != NULL;
-    cJSON_ArrayForEach(item, is_known_form ? said : NULL) {
+    cJSON_ArrayForEach(item, known) {
         is_whole = is_whole && add(items, item);
     }
     cJSON_Delete(said);
