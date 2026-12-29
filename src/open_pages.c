@@ -2,14 +2,52 @@
 
 #include "cli/output.h"
 #include "cli/words.h"
+#include "home.h"
+#include "models_page.h"
 #include "opencode.h"
 #include "program/pages.h"
 #include "shared_pages.h"
+#include "spisor/allocation.h"
+
+/** One time the pages are open: those every loader has, and `oc`'s own. */
+typedef struct pages_run {
+    shared_pages shared;
+    models_page models;
+    char *home;
+} pages_run;
+
+static const terminal_program *prepare(void *context, cJSON **refusal) {
+    pages_run *run = context;
+    spisor_program *program = run->shared.loader;
+    *refusal = NULL;
+    const runtime_config_definition *config = spisor_program_service(program, "config", 1, refusal);
+    const terminal_program *told = config == NULL ? NULL : shared_pages_prepare(&run->shared, refusal);
+    if (told != NULL) {
+        run->home = spisor_program_find_home(program, OPENCODE_HOME_PLACES, OPENCODE_HOME_PLACE_COUNT, refusal);
+        models_page_start(&run->models, &run->shared, config, run->home);
+        run->shared.chooser = &run->models.chooser;
+    }
+    return run->home == NULL ? NULL : told;
+}
+
+/** @implNote The table asks its parts in their order, and ours take every name the others leave. */
+static int open_in(void *context, const terminal_writer *writer, cJSON **refusal) {
+    pages_run *run = context;
+    run->models.writer = writer;
+    return shared_pages_open(&run->shared, writer, refusal) &&
+           spisor_program_add_page_part(&run->shared.table, (spisor_program_page_part){"", &run->models.program});
+}
+
+static void end_run(void *context, int is_signalled) {
+    pages_run *run = context;
+    shared_pages_close(&run->shared, is_signalled);
+    models_page_end(&run->models);
+    spisor_memory_release(run->home);
+}
 
 int opencode_show_page(spisor_program *program, const char *page) {
-    shared_pages pages = {.loader = program};
-    const spisor_program_shown_pages shown = {LOADER_COMMAND, page, &pages,
-                                              shared_pages_prepare, shared_pages_open, shared_pages_close};
+    pages_run run = {.shared = {.loader = program}};
+    const spisor_program_shown_pages shown = {LOADER_COMMAND, page, &run, prepare, open_in, end_run};
     spisor_program_pages_ending ending;
     cJSON *refusal = NULL;
     spisor_program_pages_outcome outcome = spisor_program_show_pages(program, &shown, &ending, &refusal);
