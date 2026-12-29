@@ -9,6 +9,8 @@ typedef struct page_question {
     spisor_program_asker *asker;
     /** Whether it was asked since the page was left last, or since it was to be asked anew. */
     int is_asked;
+    /** Whether its command goes on by itself, so that a page that is left leaves it running. */
+    int goes_on;
 } page_question;
 
 /**
@@ -27,7 +29,10 @@ int page_question_is_over(const spisor_program_answer *known);
 /** Has the next page_question_bring ask anew, or a later one where the question still runs, whose answer is of before. */
 void page_question_again(page_question *question);
 
-/** For a page that is left: ends the question where it is still asked. */
+/**
+ * For a page that is left: ends the question where it is still asked. One whose command goes on is waited for further, so
+ * that a page that is opened again and again never has more than one running, and is asked anew once that one answered.
+ */
 void page_question_leave(page_question *question);
 
 void page_question_end(page_question *question);

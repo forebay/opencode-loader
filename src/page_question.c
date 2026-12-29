@@ -6,6 +6,7 @@ int page_question_bring(page_question *question, const spisor_program_asked_plac
                         const spisor_program_question *asked, spisor_program_answer *known) {
     if (question->asker == NULL) {
         question->asker = spisor_program_open_asker(place, asked);
+        question->goes_on = asked->goes_on;
     }
     if (question->asker == NULL) {
         return 0;
@@ -21,7 +22,7 @@ void page_question_again(page_question *question) {
 }
 
 void page_question_leave(page_question *question) {
-    if (question->asker != NULL) {
+    if (question->asker != NULL && !question->goes_on) {
         spisor_program_leave_asker(question->asker);
     }
     question->is_asked = 0;
