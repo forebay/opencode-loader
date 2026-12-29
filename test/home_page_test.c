@@ -213,6 +213,25 @@ static void nothing_starts_the_service_before_the_page_stands(void) {
     end_scene();
 }
 
+/** Each command that is let go would run beside the next. */
+static void a_page_opened_again_and_again_has_one_command_running(void) {
+    start_scene(ADDRESS "\n");
+    write_file(SESSIONS ".hang", "");
+    for (int times = 0; times < 4; times++) {
+        book_open(&now.book, SESSIONS_PAGE);
+        wait_for_file(SESSIONS ".started");
+        book_leave(&now.book);
+    }
+    expect_file("calls", SESSIONS_CALL, "one command for all of them");
+    book_open(&now.book, SESSIONS_PAGE);
+    tell_sessions(1);
+    write_file(SESSIONS ".go", "");
+    wait_until_told("row Repair the pump test");
+    settle_question(&now.sessions.list);
+    expect_file("calls", SESSIONS_CALL SESSIONS_CALL, "asked anew once that one answered");
+    end_scene();
+}
+
 static void a_command_that_fails_is_told_beside_the_others(void) {
     start_scene(ADDRESS "\n");
     write_file(SESSIONS ".out", "");
@@ -550,6 +569,7 @@ int main(void) {
     a_session_that_is_being_deleted_is_not_gone_on_with();
     sessions_that_read_the_same_are_told_apart_by_their_id();
     nothing_starts_the_service_before_the_page_stands();
+    a_page_opened_again_and_again_has_one_command_running();
     a_command_that_fails_is_told_beside_the_others();
     settings_that_cannot_be_read_are_told();
     what_is_no_address_is_not_told_as_one();
