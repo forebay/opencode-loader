@@ -173,9 +173,9 @@ static const char *const LIST_WORDS[] = {"auth", "list", "--format", "json", NUL
 static const char *const SWITCH_WORDS[] = {"auth", "switch", NULL};
 static const char *const SIGN_OUT_WORDS[] = {"auth", "logout", NULL};
 
-const spisor_program_question OPENCODE_SIGN_INS = {LIST_WORDS, PATIENCE_MILLISECONDS, read_sign_ins, 0};
-const spisor_program_question OPENCODE_ACCOUNT_SWITCH = {SWITCH_WORDS, PATIENCE_MILLISECONDS, read_switch, 1};
-const spisor_program_question OPENCODE_SIGN_OUT = {SIGN_OUT_WORDS, PATIENCE_MILLISECONDS, read_sign_out, 1};
+const spisor_program_question OPENCODE_SIGN_INS = {LIST_WORDS, PATIENCE_MILLISECONDS, read_sign_ins, 0, 1};
+const spisor_program_question OPENCODE_ACCOUNT_SWITCH = {SWITCH_WORDS, PATIENCE_MILLISECONDS, read_switch, 1, 1};
+const spisor_program_question OPENCODE_SIGN_OUT = {SIGN_OUT_WORDS, PATIENCE_MILLISECONDS, read_sign_out, 1, 1};
 
 int can_name_account(const cJSON *sign_in) {
     return cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(sign_in, "isStored")) &&

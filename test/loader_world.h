@@ -7,7 +7,7 @@
 /**
  * @file
  * A world whose catalog offers this loader as the program it is, with the real runtime. OpenCode is a program of the kit
- * that does nothing.
+ * that writes down how it was called and ends.
  */
 
 #define LOADER "opencode-loader"
@@ -97,7 +97,7 @@ static inline void start_opencode_world(host_world *world, const char *suite, co
 
 static inline void put_opencode(const host_world *world) {
     char *path = runtime_joined(world->bin, "opencode" EXECUTABLE_ENDING);
-    copy_file(FAKE_APPLICATION_PATH, path);
+    copy_file(TOLD_APPLICATION_PATH, path);
     spisor_memory_release(path);
 }
 

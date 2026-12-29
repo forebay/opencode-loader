@@ -9,4 +9,10 @@
  */
 int opencode_register(spisor_program *program, cJSON **refusal);
 
+/**
+ * Sees to it that OpenCode has the entry as this version writes it, without which it knows none of the user's providers,
+ * and writes one that is gone; 0 as opencode_register, also for one that somebody changed, which stays.
+ */
+int opencode_mend_entry(spisor_program *program, cJSON **refusal);
+
 #endif

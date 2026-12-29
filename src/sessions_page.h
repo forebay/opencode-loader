@@ -1,10 +1,15 @@
 #ifndef SESSIONS_PAGE_H
 #define SESSIONS_PAGE_H
 
-/** @file The page `sessions`: those OpenCode has for this project, and `sessions/delete`, which asks before one goes. */
+/**
+ * @file
+ * The page `sessions`: those OpenCode has for this project, any of which it can go on with, and `sessions/delete`, which asks
+ * before one goes.
+ */
 
 #include "page_news.h"
 #include "page_question.h"
+#include "start_wish.h"
 #include "terminal/pages.h"
 
 #define SESSIONS_PAGE "sessions"
@@ -20,10 +25,11 @@ typedef struct sessions_page {
     /** The one being deleted, NULL for none. */
     cJSON *going;
     page_news news;
+    start_wish *wish;
 } sessions_page;
 
-/** Makes page's program; binary, NULL for none, and environment live until sessions_page_end. */
-void sessions_page_start(sessions_page *page, const char *binary, const cJSON *environment);
+/** Makes page's program; wish, binary, NULL for none, and environment live until sessions_page_end. */
+void sessions_page_start(sessions_page *page, start_wish *wish, const char *binary, const cJSON *environment);
 
 /** Whether OpenCode is deleting a session. */
 int sessions_page_is_changing(const sessions_page *page);

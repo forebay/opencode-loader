@@ -1,8 +1,12 @@
 #include "register.h"
 
+#include <string.h>
+
+#include "cli/refusal.h"
 #include "entry.h"
 #include "home.h"
 #include "spisor/allocation.h"
+#include "spisor/file.h"
 
 /** Tells the user of files from before spisor; 0 when memory runs out. */
 static int say_earlier_files(spisor_program *program, const char *home) {
@@ -15,7 +19,15 @@ static int say_earlier_files(spisor_program *program, const char *home) {
     return !out_of_memory;
 }
 
-static int register_entry(spisor_program *program, const char *home, const opencode_entry *entry, cJSON **refusal) {
+/** One of the frame's ways to register, whose answer is dropped. */
+typedef int (*registering)(spisor_program *program, const spisor_program_registration *registration, cJSON **refusal);
+
+static int register_whole(spisor_program *program, const spisor_program_registration *registration, cJSON **refusal) {
+    return spisor_program_register(program, registration, NULL, refusal);
+}
+
+static int register_entry(spisor_program *program, const char *home, const opencode_entry *entry, registering way,
+                          cJSON **refusal) {
     runtime_change settings = SPISOR_INIT(runtime_change);
     runtime_change plugins = SPISOR_INIT(runtime_change);
     runtime_change file = SPISOR_INIT(runtime_change);
@@ -27,18 +39,18 @@ static int register_entry(spisor_program *program, const char *home, const openc
     file.path = entry->file;
     file.content = entry->text;
     const runtime_settled_change changes[] = {{&settings}, {&plugins}, {&file}};
-    spisor_program_registration registration = {
+    const spisor_program_registration registration = {
         .home = home, .requires_command = 1, .changes = changes, .change_count = 3};
-    return spisor_program_is_registering(program)
-               ? spisor_program_register(program, &registration, NULL, refusal)
-               : spisor_program_finish_registration(program, &registration, refusal);
+    return way(program, &registration, refusal);
 }
 
 static int register_with(spisor_program *program, const char *home, cJSON **refusal) {
     opencode_entry entry;
-    int is_told = !spisor_program_is_registering(program) || say_earlier_files(program, home);
+    int is_registering = spisor_program_is_registering(program);
+    int is_told = !is_registering || say_earlier_files(program, home);
     int is_registered = opencode_make_entry(&entry, home, spisor_program_cache(program)) && is_told &&
-                        register_entry(program, home, &entry, refusal);
+                        register_entry(program, home, &entry,
+                                       is_registering ? register_whole : spisor_program_finish_registration, refusal);
     opencode_free_entry(&entry);
     return is_registered;
 }
@@ -58,4 +70,34 @@ int opencode_register(spisor_program *program, cJSON **refusal) {
                   (is_there ? register_with(program, home, refusal) : leave_unregistered(program, refusal));
     spisor_memory_release(home);
     return is_done;
+}
+
+static int is_as_written(const opencode_entry *entry) {
+    size_t length = 0;
+    spisor_read_outcome outcome = SPISOR_READ_FAILED;
+    char *text = (char *)spisor_read_file_reporting(entry->file, &length, &outcome);
+    int is_same = text != NULL && length == strlen(entry->text) && memcmp(text, entry->text, length) == 0;
+    spisor_memory_release(text);
+    return is_same;
+}
+
+static int refuse_changed(const opencode_entry *entry, cJSON **refusal) {
+    const char *message[] = {entry->file, ", by which OpenCode knows the providers you set up, is not as this version wrote it"};
+    *refusal = cli_refusal(message, 2, "delete that file, then start again");
+    return 0;
+}
+
+int opencode_mend_entry(spisor_program *program, cJSON **refusal) {
+    opencode_entry entry;
+    *refusal = NULL;
+    char *home = spisor_program_find_home(program, OPENCODE_HOME_PLACES, OPENCODE_HOME_PLACE_COUNT, refusal);
+    if (home == NULL) {
+        return 0;
+    }
+    int is_whole = opencode_make_entry(&entry, home, spisor_program_cache(program)) &&
+                   (is_as_written(&entry) || (register_entry(program, home, &entry, register_whole, refusal) &&
+                                              (is_as_written(&entry) || refuse_changed(&entry, refusal))));
+    opencode_free_entry(&entry);
+    spisor_memory_release(home);
+    return is_whole;
 }
