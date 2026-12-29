@@ -29,7 +29,7 @@ file(CONFIGURE OUTPUT ${generated}/entry_script.c
     CONTENT "#include \"entry_script.h\"\n\nconst char ENTRY_SCRIPT[] = {@entry_script_bytes@0x00};\n" @ONLY)
 
 add_library(opencode_loader_objects OBJECT src/default_model.c src/entry.c src/desktop_app.c src/find_command.c src/home.c
-    src/opencode_config.c src/others.c src/start_words.c ${generated}/entry_script.c)
+    src/opencode_config.c src/others.c src/start_words.c src/version.c ${generated}/entry_script.c)
 target_include_directories(opencode_loader_objects PUBLIC src)
 target_link_libraries(opencode_loader_objects PUBLIC spisor_program)
 spisor_strict_warnings(opencode_loader_objects)
@@ -59,6 +59,12 @@ if(OPENCODE_LOADER_TESTS)
             $<TARGET_FILE:opencode-loader> $<TARGET_FILE:weivel_core_shared> $<TARGET_FILE:weivel_standard_shared>
         VERBATIM)
     add_dependencies(opencode_loader_bundle stage_bundle opencode-loader weivel_core_shared weivel_standard_shared)
+    # A catalog offers a program with pages only beside a library that draws.
+    add_custom_target(drawing_bundle
+        COMMAND stage_bundle library ${PROJECT_BINARY_DIR}/bundles/terminal-pages
+            ${opencode_loader_library}/host/test/stand_in_terminal.json $<TARGET_FILE:stand_in_terminal>
+        VERBATIM)
+    add_dependencies(drawing_bundle stage_bundle stand_in_terminal)
 endif()
 
 if(OPENCODE_LOADER_TESTS AND CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
@@ -68,7 +74,8 @@ if(OPENCODE_LOADER_TESTS AND CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
     add_subdirectory(test)
     # Visual Studio builds by name only what this folder declares.
     add_custom_target(test_programs)
-    add_dependencies(test_programs spisor_host stage_bundle spisor_host_bundles typescript_host_bundle runtime_testing entry_file)
+    add_dependencies(test_programs spisor_host stage_bundle spisor_host_bundles typescript_host_bundle runtime_testing entry_file
+        opencode_loader_bundle drawing_bundle)
 endif()
 
 spisor_refuse_test_only_links("${CMAKE_CURRENT_SOURCE_DIR}")

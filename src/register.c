@@ -5,6 +5,7 @@
 #include "cli/refusal.h"
 #include "entry.h"
 #include "home.h"
+#include "opencode.h"
 #include "spisor/allocation.h"
 #include "spisor/file.h"
 
@@ -87,11 +88,38 @@ static int refuse_changed(const opencode_entry *entry, cJSON **refusal) {
     return 0;
 }
 
-int opencode_mend_entry(spisor_program *program, cJSON **refusal) {
+/** @implNote An empty OPENCODE_CONFIG_DIR is a folder to OpenCode, the one it is started in, and no variable to others. */
+static int refuse_empty_folder(cJSON **refusal) {
+    static const char *const MESSAGE = OPENCODE_CONFIG_VARIABLE
+        " is set to nothing, so OpenCode would look for its plugins in whatever folder it is started in";
+    *refusal = cli_refusal(&MESSAGE, 1, "unset it, or have it name a folder");
+    return 0;
+}
+
+static int refuse_other_folder(const char *read, const char *home, cJSON **refusal) {
+    const char *message[] = {"OpenCode reads its plugins from ", read, ", and what brings your providers into it lies in ", home};
+    *refusal = cli_refusal(message, 4, "start " LOADER_COMMAND " in a terminal of its own");
+    return 0;
+}
+
+/** Whether an OpenCode started in environment reads its plugins from home; 0 as opencode_mend_entry. */
+static int is_read_from(const cJSON *environment, const char *home, cJSON **refusal) {
+    const char *named = spisor_program_variable(environment, OPENCODE_CONFIG_VARIABLE);
+    if (named != NULL && *named == '\0') {
+        return refuse_empty_folder(refusal);
+    }
+    char *read = spisor_program_home(environment, OPENCODE_HOME_PLACES, OPENCODE_HOME_PLACE_COUNT, refusal);
+    int is_same = read != NULL && (strcmp(read, home) == 0 || refuse_other_folder(read, home, refusal));
+    spisor_memory_release(read);
+    return is_same;
+}
+
+int opencode_mend_entry(spisor_program *program, const cJSON *environment, cJSON **refusal) {
     opencode_entry entry;
     *refusal = NULL;
     char *home = spisor_program_find_home(program, OPENCODE_HOME_PLACES, OPENCODE_HOME_PLACE_COUNT, refusal);
-    if (home == NULL) {
+    if (home == NULL || !is_read_from(environment, home, refusal)) {
+        spisor_memory_release(home);
         return 0;
     }
     int is_whole = opencode_make_entry(&entry, home, spisor_program_cache(program)) &&
