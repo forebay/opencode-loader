@@ -14,6 +14,7 @@ static const known_command COMMANDS[] = {
     {"machine", START_NO_SESSION}, {"mcp", START_NO_SESSION},      {"models", START_NO_SESSION},  {"pair", START_NO_SESSION},
     {"plugin", START_NO_SESSION},  {"reload", START_NO_SESSION},   {"service", START_NO_SESSION}, {"session", START_NO_SESSION},
     {"stats", START_NO_SESSION},   {"uninstall", START_NO_SESSION}, {"upgrade", START_NO_SESSION},
+    {"update", START_NO_SESSION},
 };
 
 static int is_among(const char *word, const char *const *names) {

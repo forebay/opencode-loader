@@ -10,6 +10,7 @@
 #include "register.h"
 #include "spisor/allocation.h"
 #include "start_words.h"
+#include "version.h"
 
 /** One start: OpenCode at `binary` with `arguments`, for the user whose environment `users` is. */
 typedef struct opencode_start {
@@ -19,6 +20,8 @@ typedef struct opencode_start {
     spisor_program_layers_launch launch;
     spisor_program_users_environment users;
     opencode_layers *layers;
+    /** Asks for the version of OpenCode while the layers open; NULL where nobody needs it. */
+    spisor_program_asker *version;
 } opencode_start;
 
 int opencode_refuse_start(cJSON *refusal) {
@@ -110,6 +113,44 @@ static int refuse_unknown_front_door(void) {
     return opencode_refuse_start(cli_refusal(&UNKNOWN, 1, "start it again"));
 }
 
+/* The version. */
+
+#define STOP_LOOK_MILLISECONDS 50
+
+static void overlook(void *context) {
+    (void)context;
+}
+
+/** Waits for the version, or for a stop. */
+static void wait_for_version(const opencode_start *start) {
+    while (!spisor_program_wait_for_asker(start->version, STOP_LOOK_MILLISECONDS) && cli_stop_code() == 0) {
+    }
+}
+
+static int refuse_too_old(const char *version) {
+    const char *message[] = {"OpenCode ", version, " is too old for " LOADER_COMMAND ", which needs " OPENCODE_OLDEST_VERSION
+                                                  " or newer"};
+    return opencode_refuse_start(cli_refusal(message, 3, "update it with `" OPENCODE_BINARY " upgrade`"));
+}
+
+/** The exit code of a refusal or a stop; 0 for an OpenCode that is new enough or whose version nobody can tell. */
+static int check_version(const opencode_start *start) {
+    spisor_program_answer known;
+    wait_for_version(start);
+    if (!spisor_program_look_at_answer(start->version, &known)) {
+        return opencode_refuse_start(NULL);
+    }
+    const char *version = cJSON_GetStringValue(known.value);
+    int code = version != NULL && opencode_is_too_old(version) ? refuse_too_old(version) : cli_stop_code();
+    spisor_program_free_answer(&known);
+    return code;
+}
+
+static int run_when_new_enough(opencode_start *start, int (*run)(opencode_start *start)) {
+    int code = check_version(start);
+    return code != 0 ? code : run(start);
+}
+
 static int run_in_layers(opencode_start *start) {
     opencode_front_door front_door = opencode_look_for_front_door(start->layers);
     if (front_door == OPENCODE_FRONT_DOOR_NOT_INSTALLED) {
@@ -136,7 +177,7 @@ static int run_beside_providers(opencode_start *start) {
     spisor_program_layers_outcome outcome = opencode_open_layers(start->program, 0, &caller, &start->layers, &refusal);
     int code = outcome == SPISOR_PROGRAM_LAYERS_FAILED ? opencode_refuse_start(refusal) : cli_stop_code();
     if (outcome == SPISOR_PROGRAM_LAYERS_FORMED) {
-        code = code != 0 ? code : run_in_layers(start);
+        code = code != 0 ? code : run_when_new_enough(start, run_in_layers);
         opencode_close_layers(start->layers);
     }
     cli_give_stops_back();
@@ -195,15 +236,30 @@ static cJSON *arguments_of(start_words read, int count, const char *const *words
     return NULL;
 }
 
-static int run_read(opencode_start *start, start_kind kind) {
+/** Runs OpenCode beside the user's providers, or where they are already, once its version is asked for. */
+static int run_with_session(opencode_start *start, start_kind kind) {
     cJSON *refusal = NULL;
     if (kind == START_ELSEWHERE) {
         spisor_program_say(start->program, "OpenCode uses the server you named, and the providers that server has", NULL);
+        return run_when_new_enough(start, run_opencode);
     }
-    if (kind == START_NO_SESSION || kind == START_ELSEWHERE) {
+    return opencode_mend_entry(start->program, start->users.variables, &refusal) ? run_beside_providers(start)
+                                                                                 : opencode_refuse_start(refusal);
+}
+
+static int run_read(opencode_start *start, start_kind kind) {
+    if (kind == START_NO_SESSION) {
         return run_opencode(start);
     }
-    return opencode_mend_entry(start->program, &refusal) ? run_beside_providers(start) : opencode_refuse_start(refusal);
+    const spisor_program_asked_place place = {start->binary, start->users.variables, NULL, NULL, overlook};
+    start->version = spisor_program_open_asker(&place, &OPENCODE_VERSION);
+    if (start->version == NULL) {
+        return opencode_refuse_start(NULL);
+    }
+    (void)spisor_program_ask(start->version, NULL);
+    int code = run_with_session(start, kind);
+    spisor_program_close_asker(start->version);
+    return code;
 }
 
 /** @implNote What was typed is not repeated in a refusal, since it may be a secret. */
