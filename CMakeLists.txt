@@ -13,6 +13,7 @@ endif()
 include(${opencode_loader_library}/cmake/sanitizers.cmake)
 option(OPENCODE_LOADER_TESTS "Build the tests, and the host proof kit they run on" ON)
 set(SPISOR_HOST_PROOF_KIT ${OPENCODE_LOADER_TESTS})
+set(SPISOR_PROGRAM ON)
 add_subdirectory(${opencode_loader_forebay} ${PROJECT_BINARY_DIR}/siblings/forebay-library EXCLUDE_FROM_ALL)
 include(${opencode_loader_library}/cmake/allocation_check.cmake)
 include(${opencode_loader_library}/cmake/link_graph.cmake)
@@ -49,13 +50,15 @@ add_executable(opencode-loader ${loader_program_sources} src/layers.c)
 target_link_libraries(opencode-loader PRIVATE opencode_loader_objects opencode_loader_pages spisor_allocator)
 spisor_strict_warnings(opencode-loader)
 
-set(opencode_loader_bundle ${PROJECT_BINARY_DIR}/bundles/opencode-loader)
-# Not built by default, so that no catalog takes it before the program can start OpenCode.
-add_custom_target(opencode_loader_bundle
-    COMMAND stage_bundle native-host ${opencode_loader_bundle} ${CMAKE_CURRENT_SOURCE_DIR}/host.json
-        $<TARGET_FILE:opencode-loader> $<TARGET_FILE:weivel_core_shared> $<TARGET_FILE:weivel_standard_shared>
-    VERBATIM)
-add_dependencies(opencode_loader_bundle stage_bundle opencode-loader weivel_core_shared weivel_standard_shared)
+if(OPENCODE_LOADER_TESTS)
+    set(opencode_loader_bundle ${PROJECT_BINARY_DIR}/bundles/opencode-loader)
+    # Not built by default, so that no catalog takes it before the program can start OpenCode. The kit has what stages it.
+    add_custom_target(opencode_loader_bundle
+        COMMAND stage_bundle native-host ${opencode_loader_bundle} ${CMAKE_CURRENT_SOURCE_DIR}/host.json
+            $<TARGET_FILE:opencode-loader> $<TARGET_FILE:weivel_core_shared> $<TARGET_FILE:weivel_standard_shared>
+        VERBATIM)
+    add_dependencies(opencode_loader_bundle stage_bundle opencode-loader weivel_core_shared weivel_standard_shared)
+endif()
 
 if(OPENCODE_LOADER_TESTS AND CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
     enable_testing()
