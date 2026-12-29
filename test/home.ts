@@ -212,13 +212,13 @@ export function layerProcess(state: string, language: string): number | undefine
 
 /** The runs in `state` that runtime takes for living, as every start asks, which deletes the records of the others. */
 export function liveRuns(state: string): Promise<unknown[]> {
-  return withRuntime(async (described) => ((await described.get("processes")!.live_runs!({ argument: { state } })) as { runs: unknown[] }).runs);
+  return withRuntime(async (described) => ((await described.get("processes.2")!.live_runs!({ argument: { state } })) as { runs: unknown[] }).runs);
 }
 
 /** Records a run of the loader's host in this process, which lives. */
 export function recordRunHere(state: string): Promise<void> {
   return withRuntime(async (described) => {
-    await described.get("processes")!.record_run!({ argument: { state, host_id: LOADER, run: [{ id: LOADER, version: "1.0.0" }] } });
+    await described.get("processes.2")!.record_run!({ argument: { state, host_id: LOADER, run: [{ id: LOADER, version: "1.0.0" }] } });
   });
 }
 
