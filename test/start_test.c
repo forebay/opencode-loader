@@ -11,6 +11,8 @@
 #define WITHOUT "`opencode` starts OpenCode without the providers you set up for oc"
 #define NOT_A_KEY "sk-not-a-real-key"
 #define MOST_WORDS 8
+#define SOONEST_TOLD_MILLISECONDS 1500
+#define LATEST_TOLD_MILLISECONDS 8000
 
 static void tell(const host_world *world, const char *name, const char *text) {
     char path[64];
@@ -258,29 +260,64 @@ static void an_opencode_that_is_too_old_is_named_and_not_started(void) {
     finish_world(&world);
 }
 
-/** Starts OpenCode, whose version comes only after silence milliseconds, and expects the wait to be told or not. */
-static void expect_wait(host_world *world, long silence, int is_told) {
+static int is_wait_told(const char *said) {
+    return strstr(said, "has not said yet which version it is") != NULL;
+}
+
+static void wait_until_told(const program *run) {
+    double since = runtime_now_milliseconds();
+    int is_told = 0;
+    while (!is_told && runtime_now_milliseconds() - since < 60000) {
+        char *said = read_text_file(run->err_path);
+        is_told = is_wait_told(said);
+        spisor_memory_release(said);
+        runtime_pause_milliseconds(20);
+    }
+}
+
+/** Starts OpenCode, whose version is to come once version.go is there, and waits until it was asked for. */
+static void start_silent_opencode(host_world *world, program *run, const given_variable *given) {
     static const char *const WORDS[] = {".", NULL};
-    program run;
     forget_in(world->signals, "calls");
     forget_in(world->signals, "version.started");
     forget_in(world->signals, "version.go");
     write_in(world->signals, "version.hang", "");
-    type_words(world, &run, WORDS, NOTHING_MORE);
+    type_words(world, run, WORDS, given);
     wait_for(world->signals, "version.started");
-    runtime_pause_milliseconds(silence);
-    write_in(world->signals, "version.go", "");
-    CHECK(program_finish(&run, 60000) == 0);
-    CHECK((strstr(run.err, "has not said yet which version it is") != NULL) == is_told);
-    expect_calls(world, "--standalone .\n", "after the wait");
-    program_free(&run);
 }
 
-static void a_long_wait_for_the_version_is_told(void) {
+static void finish_silent_opencode(host_world *world, program *run) {
+    write_in(world->signals, "version.go", "");
+    CHECK(program_finish(run, 60000) == 0);
+    expect_calls(world, "--standalone .\n", "after the wait");
+}
+
+/** On a slow machine a version that comes at once is waited for too, so only a word that comes too soon is one too many. */
+static void a_short_wait_for_the_version_is_not_told(void) {
     host_world world;
+    program run;
+    start_installed_world(&world, "quick");
+    double began = runtime_now_milliseconds();
+    start_silent_opencode(&world, &run, NOTHING_MORE);
+    finish_silent_opencode(&world, &run);
+    CHECK(!is_wait_told(run.err) || runtime_now_milliseconds() - began >= SOONEST_TOLD_MILLISECONDS);
+    program_free(&run);
+    finish_world(&world);
+}
+
+/** A system may wake who waits later than asked, as macOS does, and the user is told in time all the same. */
+static void a_long_wait_for_the_version_is_told_in_time(void) {
+    static const given_variable LATE[] = {{"WAKES_LATE_BY", "300"}, {NULL, NULL}};
+    host_world world;
+    program run;
     start_installed_world(&world, "slow");
-    expect_wait(&world, 0, 0);
-    expect_wait(&world, 4000, 1);
+    start_silent_opencode(&world, &run, LATE);
+    double asked = runtime_now_milliseconds();
+    wait_until_told(&run);
+    CHECK(runtime_now_milliseconds() - asked < LATEST_TOLD_MILLISECONDS);
+    finish_silent_opencode(&world, &run);
+    CHECK(is_wait_told(run.err));
+    program_free(&run);
     finish_world(&world);
 }
 
@@ -332,7 +369,8 @@ int main(void) {
     a_variable_opencode_does_not_know_moves_no_entry();
     where_opencode_would_read_another_folder_nothing_starts();
     an_opencode_that_is_too_old_is_named_and_not_started();
-    a_long_wait_for_the_version_is_told();
+    a_short_wait_for_the_version_is_not_told();
+    a_long_wait_for_the_version_is_told_in_time();
     a_front_door_that_is_switched_off_is_told_and_opencode_starts();
     a_refusal_repeats_nothing_that_was_typed();
     a_note_that_cannot_be_read_is_told();
