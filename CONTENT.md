@@ -50,9 +50,9 @@ program can do all of it, and what gets installed is still the file.
   programs, and `host.json` describes it. An install starts it with `register`. It then finds OpenCode's folder and
   puts its file there. `oc` alone shows how OpenCode stands: its background service, the last seven days with the cost
   as OpenCode counts it, your sessions, and the agents that have a model of their own. `oc loader sessions` lists the
-  sessions of this folder and deletes one once you said so. `oc loader providers`, `oc loader accounts` and `oc loader
-  plugins` show the pages that every loader has, and `oc loader action <plugin> <action>` runs what a plugin offers.
-  `oc loader models` shows the model OpenCode starts with and sets it to one of your providers' models or of those
+  sessions of this folder and deletes one once you said so. Quit while OpenCode is still at it, and `oc` waits up to a
+  minute and says what came of it. `oc loader providers`, `oc loader accounts` and `oc loader plugins` show the
+  pages that every loader has, and `oc loader action <plugin> <action>` runs what a plugin offers. `oc loader models` shows the model OpenCode starts with and sets it to one of your providers' models or of those
   OpenCode offers by itself. It writes `model` in your own `opencode.json` or `opencode.jsonc` and leaves the rest of
   the file, with your comments, as it is. `oc loader sign-ins` shows where you are signed in with OpenCode and which
   account of a service it uses, and has it use another one. To sign in to a provider it hands the terminal to

@@ -4,6 +4,7 @@
 
 #include "cli/run_command.h"
 #include "opencode.h"
+#include "page_change.h"
 #include "sign_ins.h"
 #include "spisor/allocation.h"
 #include "spisor/definition.h"
@@ -11,8 +12,6 @@
 #define USE_KEY "enter"
 #define SIGN_IN_ROW "sign-in"
 #define AGAIN_KEY "r"
-/** How long a switch that runs may still take once the pages are closed. */
-#define LAST_WAIT_MILLISECONDS 10000
 
 static const char *text_of(const cJSON *object, const char *name) {
     return cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(object, name));
@@ -56,7 +55,7 @@ static const char *method_of(const cJSON *sign_in) {
 static int tell_sign_in(const terminal_writer *writer, const cJSON *sign_in) {
     static const terminal_key USE = {USE_KEY, "use this account"};
     int is_used = is_true(sign_in, "isUsed");
-    int is_offered = !is_used && is_true(sign_in, "isStored");
+    int is_offered = !is_used && can_name_account(sign_in);
     char *id = is_offered ? row_of(sign_in) : NULL;
     const terminal_cell cells[] = {{text_of(sign_in, "label"), TERMINAL_ROLE_TEXT},
                                    {method_of(sign_in), TERMINAL_ROLE_TEXT},
@@ -130,9 +129,8 @@ static void forget_wanted(sign_ins_page *page) {
     page->wanted = NULL;
 }
 
-static void take_switched(sign_ins_page *page) {
-    take_news(&page->news, joined("OpenCode uses ", page->wanted, " from its next request on, in windows that are open too."),
-              TERMINAL_ROLE_TEXT);
+static char *switched_said(const sign_ins_page *page) {
+    return joined("OpenCode uses ", page->wanted, " from its next request on, in windows that are open too.");
 }
 
 /** Takes what came of a switch that ended, after which the list is another one; 0 when memory runs out. */
@@ -146,7 +144,7 @@ static int take_change(sign_ins_page *page) {
     }
     int is_over = came.state != SPISOR_PROGRAM_ASKING;
     if (came.state == SPISOR_PROGRAM_ANSWERED) {
-        take_switched(page);
+        take_news(&page->news, switched_said(page), TERMINAL_ROLE_TEXT);
     } else if (is_over) {
         take_news(&page->news, refusal_said(came.refusal), TERMINAL_ROLE_DANGER_TEXT);
     }
@@ -226,7 +224,7 @@ static int use_account(sign_ins_page *page, const char *row) {
         return 0;
     }
     cJSON_ArrayForEach(sign_in, page_question_value(&known)) {
-        char *id = is_true(sign_in, "isStored") && !is_true(sign_in, "isUsed") ? row_of(sign_in) : NULL;
+        char *id = can_name_account(sign_in) && !is_true(sign_in, "isUsed") ? row_of(sign_in) : NULL;
         if (id != NULL && strcmp(id, row) == 0) {
             is_done = switch_to(page, sign_in);
         }
@@ -307,9 +305,14 @@ void sign_ins_page_start(sign_ins_page *page, const char *binary, const cJSON *e
     page->program = (terminal_program){(uint32_t)sizeof page->program, page, tell, chosen, filled, left, draw};
 }
 
-void sign_ins_page_end(sign_ins_page *page) {
-    if (page->change != NULL) {
-        spisor_program_wait_for_asker(page->change, LAST_WAIT_MILLISECONDS);
+int sign_ins_page_is_changing(const sign_ins_page *page) {
+    return page_change_runs(page->change);
+}
+
+void sign_ins_page_end(sign_ins_page *page, unsigned patience_milliseconds) {
+    if (is_switching(page)) {
+        page_change_words words = {joined("Switching to ", page->wanted, ""), switched_said(page)};
+        page_change_finish(page->change, words, patience_milliseconds);
     }
     spisor_program_close_asker(page->change);
     page_question_end(&page->list);

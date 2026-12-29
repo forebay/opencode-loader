@@ -23,7 +23,10 @@ typedef struct sign_ins_page {
 /** Makes page's program; binary, OpenCode's command line or NULL for none, and environment live until sign_ins_page_end. */
 void sign_ins_page_start(sign_ins_page *page, const char *binary, const cJSON *environment);
 
-/** Ends what page still asks; a switch that runs is given a while first. */
-void sign_ins_page_end(sign_ins_page *page);
+/** Whether OpenCode is switching to another account. */
+int sign_ins_page_is_changing(const sign_ins_page *page);
+
+/** Ends page, a switch the user has not been told of as page_change_finish does. */
+void sign_ins_page_end(sign_ins_page *page, unsigned patience_milliseconds);
 
 #endif
