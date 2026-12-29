@@ -185,7 +185,7 @@ static void a_picked_model_is_what_opencode_starts_with(void) {
     start_scene(&now, "{\n  // mine\n  \"theme\": \"x\"\n}\n");
     book_open(&now.book, MODELS_PAGE);
     book_expect(&now.book, "row OpenCode starts with | OpenCode decides |");
-    book_expect_keys(&now.book, "default", "enter choose from your providers");
+    book_expect_keys(&now.book, "default", "enter choose from your providers, o choose from OpenCode's");
     book_choose(&now.book, "default");
     check_text(book_page(&now.book), PICK, "the list of all models");
     book_choose(&now.book, "picked");
@@ -193,7 +193,7 @@ static void a_picked_model_is_what_opencode_starts_with(void) {
     check_text(book_page(&now.book), MODELS_PAGE, "back on the page");
     book_expect(&now.book, "row OpenCode starts with | forebay/plum:one | Stone One |");
     expect_file(SECOND, "{\n  // mine\n  \"theme\": \"x\",\n  \"model\": \"forebay/plum:one\"\n}\n", "the comment stays");
-    book_expect_keys(&now.book, "default", "enter choose from your providers, d let OpenCode decide");
+    book_expect_keys(&now.book, "default", "enter choose from your providers, o choose from OpenCode's, d let OpenCode decide");
     book_press(&now.book, "default", "d");
     book_expect(&now.book, "| OpenCode decides |");
     expect_file(SECOND, "{\n  // mine\n  \"theme\": \"x\"\n}\n", "as it was before");
@@ -263,8 +263,11 @@ static void an_id_opencode_would_read_otherwise_is_not_taken(void) {
     book_choose(&now.book, "default");
     book_choose(&now.book, "picked");
     check_text(book_page(&now.book), MODELS_PAGE, "back, where it says why");
-    book_expect(&now.book, "status OpenCode cannot start with plum:one#high, since it takes what stands behind # for a variant.");
+    book_expect(&now.book, "status OpenCode cannot start with forebay/plum:one#high, since it takes what stands behind # for a variant.");
     expect_file(SECOND, NULL, "nothing was written");
+    book_escape(&now.book);
+    book_open(&now.book, MODELS_PAGE);
+    book_expect_not(&now.book, "OpenCode cannot start with");
     end_scene(&now);
 }
 
