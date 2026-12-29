@@ -97,6 +97,51 @@ static void either_both_files_are_written_or_none(void) {
     }
 }
 
+#if defined(_WIN32)
+/**
+ * Takes `model` out of both files, the second held and one allocation failing, with how many there were in *allocations;
+ * whether it was told as half done.
+ */
+static int is_told_as_half_done(uint64_t attempt, uint64_t *allocations) {
+    opencode_config config;
+    held_file held;
+    char path[1024];
+    cJSON *refusal = NULL;
+    begin(COMMENTED, COMMENTED);
+    path_of(path, sizeof path, SECOND);
+    CHECK(read_config(SCRATCH_PATH, &config, &refusal));
+    CHECK(remove_from_config(&config.files[0], "model", &refusal) && remove_from_config(&config.files[1], "model", &refusal));
+    CHECK(hold_file(&held, path));
+    fail_allocation(FAIL_ONE_ALLOCATION, attempt);
+    CHECK(write_prepared(&config, &refusal) == CONFIG_REFUSED);
+    *allocations = spisor_memory_attempts();
+    fail_allocation(FAIL_ONE_ALLOCATION, 0);
+    let_go(&held);
+    const char *said = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(refusal, "message"));
+    int is_told = said != NULL && strstr(said, SECOND " cannot be written, and the file before it was already changed") != NULL;
+    if (said != NULL) {
+        expect_file(FIRST, is_told ? "{\n\t// what I start with\n\t// theirs\n\t\"mine\" : 1.0\n}\n" : COMMENTED, said);
+    }
+    cJSON_Delete(refusal);
+    return is_told;
+}
+
+/**
+ * Only here can the second file be held alone: elsewhere it is their folder that refuses, and with it the first.
+ *
+ * @implNote Looked for from the last allocation back, where the first file is put back, since each look waits for the held one.
+ */
+static void a_first_file_that_cannot_be_put_back_is_told(void) {
+    uint64_t attempt = 0;
+    uint64_t allocations = 0;
+    CHECK(!is_told_as_half_done(UINT64_MAX, &attempt));
+    while (attempt > 0 && !is_told_as_half_done(attempt, &allocations)) {
+        attempt--;
+    }
+    CHECK(attempt > 0);
+}
+#endif
+
 static void expect_unread(const char *text, const char *said) {
     opencode_config config;
     cJSON *refusal = NULL;
@@ -157,6 +202,9 @@ int main(void) {
     a_file_that_came_or_went_after_the_reading_counts_as_changed();
     a_file_that_cannot_be_seen_again_is_not_replaced();
     either_both_files_are_written_or_none();
+#if defined(_WIN32)
+    a_first_file_that_cannot_be_put_back_is_told();
+#endif
     what_cannot_be_read_is_told_by_cause_and_place();
     what_opencode_takes_is_taken();
     what_an_ended_write_left_is_deleted();

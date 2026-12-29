@@ -87,6 +87,12 @@ static void none_is_left_when_opencode_is_to_decide(void) {
     expect_model(NULL, "none is left");
 }
 
+static void a_comment_inside_the_member_goes_with_it(void) {
+    begin(NULL, "{\n  // above\n  \"model\": /* the good one */ \"a/one\",\n  \"t\": 1\n}\n");
+    expect_change("a/one", NULL, CONFIG_CHANGED, "a comment before the value");
+    expect_file(SECOND, "{\n  // above\n  \"t\": 1\n}\n", "only the one above stays");
+}
+
 static void null_names_no_model(void) {
     begin("{\"model\": null}", NULL);
     expect_model(NULL, "null");
@@ -228,6 +234,7 @@ int main(void) {
     a_new_one_goes_where_opencode_would_put_it();
     what_opencode_takes_beside_json_stays();
     none_is_left_when_opencode_is_to_decide();
+    a_comment_inside_the_member_goes_with_it();
     null_names_no_model();
     a_folder_that_is_not_there_is_made();
     a_file_that_cannot_be_seen_is_not_taken_for_none();
