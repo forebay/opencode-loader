@@ -6,6 +6,7 @@
 #include "cli/refusal.h"
 #include "cli/words.h"
 #include "find_command.h"
+#include "models_page.h"
 #include "open_pages.h"
 #include "opencode.h"
 #include "shared_pages.h"
@@ -45,7 +46,8 @@ static const char *page_of_word(const char *word) {
     static const struct {
         const char *word;
         const char *page;
-    } PAGES[] = {{"providers", PROVIDER_PAGES "providers"},
+    } PAGES[] = {{"models", MODELS_PAGE},
+                 {"providers", PROVIDER_PAGES "providers"},
                  {"accounts", PROVIDER_PAGES "accounts"},
                  {"plugins", PLUGIN_PAGES "plugins"}};
     for (size_t index = 0; index < sizeof PAGES / sizeof *PAGES; index++) {
@@ -63,7 +65,7 @@ static int run_loader_words(spisor_program *program, int count, char **words) {
     }
     const char *page = count == 1 ? page_of_word(words[0]) : NULL;
     return page != NULL ? opencode_show_page(program, page)
-                        : cli_misuse(LOADER_WORD " takes providers, accounts, plugins, or " ACTION_WORD
+                        : cli_misuse(LOADER_WORD " takes models, providers, accounts, plugins, or " ACTION_WORD
                                                  " with a plugin and its action");
 }
 

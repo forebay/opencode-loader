@@ -15,6 +15,10 @@
 typedef struct shared_pages {
     /** The program whose pages they are, set by who shows them. */
     spisor_program *loader;
+    /** Takes the model picked on `pick/<question>`; it lives until close. */
+    const forebay_pages_chooser *chooser;
+    /** The environment of the program. */
+    const cJSON *environment;
     spisor_program_page_table table;
     const runtime_pages_definition *plugin_service;
     const forebay_pages_definition *provider_service;
