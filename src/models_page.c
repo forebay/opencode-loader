@@ -1,10 +1,10 @@
 #include "models_page.h"
 
-#include <ctype.h>
 #include <string.h>
 
 #include "cli/refusal.h"
 #include "front_door_provider.h"
+#include "page_news.h"
 #include "spisor/allocation.h"
 #include "spisor/definition.h"
 
@@ -14,40 +14,8 @@
 #define CHOOSE_KEY "enter"
 #define CLEAR_KEY "d"
 #define AGAIN_KEY "r"
+#define OPENCODE_KEY "o"
 #define VARIANT_MARK '#'
-#define NO_MEMORY "Memory ran out. Close something else, then try again."
-
-/* What the page says of the last key. */
-
-static void forget_news(models_page *page) {
-    spisor_memory_release(page->news);
-    page->news = NULL;
-}
-
-static void take_news(models_page *page, char *news, uint32_t role) {
-    forget_news(page);
-    page->news = news;
-    page->news_role = role;
-}
-
-/** The message and the fix of refusal as two sentences, freed; NULL when memory runs out, as for a refusal that is NULL. */
-static char *refusal_said(const cJSON *refusal) {
-    const char *message = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(refusal, "message"));
-    const char *fix = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(refusal, "fix"));
-    const char *parts[] = {message, ". ", fix, "."};
-    char *said = message == NULL || fix == NULL ? NULL : spisor_joined_text(parts, sizeof parts / sizeof *parts);
-    if (said != NULL) {
-        char *begun = said + strlen(message) + strlen(". ");
-        *begun = (char)toupper((unsigned char)*begun);
-    }
-    return said;
-}
-
-static void tell_refusal(const models_page *page, const cJSON *refusal, uint32_t role) {
-    char *said = refusal_said(refusal);
-    page->writer->text(page->writer->context, said == NULL ? NO_MEMORY : said, role);
-    spisor_memory_release(said);
-}
 
 /* How the model stands. */
 
@@ -111,7 +79,9 @@ static void tell_columns(const terminal_writer *writer) {
 }
 
 static void tell_model(const models_page *page, const forebay_pages_offers_answer *offers) {
-    static const terminal_key KEYS[] = {{CHOOSE_KEY, "choose from your providers"}, {CLEAR_KEY, "let OpenCode decide"}};
+    static const terminal_key KEYS[] = {{CHOOSE_KEY, "choose from your providers"},
+                                        {OPENCODE_KEY, "choose from OpenCode's"},
+                                        {CLEAR_KEY, "let OpenCode decide"}};
     const char *name = page->shown.name;
     standing stands = standing_of(page, name, offers);
     const terminal_cell cells[] = {{name == NULL ? "OpenCode decides" : name, TERMINAL_ROLE_TEXT},
@@ -123,7 +93,7 @@ static void tell_model(const models_page *page, const forebay_pages_offers_answe
     row.cell_count = 2;
     row.about = "A project's own opencode.json may name another one.";
     row.keys = KEYS;
-    row.key_count = name == NULL ? 1 : 2;
+    row.key_count = name == NULL ? 2 : 3;
     tell_columns(page->writer);
     page->writer->row(page->writer->context, &row);
 }
@@ -145,7 +115,7 @@ static spisor_status tell_with_offers(const models_page *page) {
 static void tell_unreadable(const models_page *page, const cJSON *refusal) {
     static const terminal_key KEY = {CHOOSE_KEY, "read again"};
     terminal_row row = SPISOR_INIT(terminal_row);
-    tell_refusal(page, refusal, TERMINAL_ROLE_DANGER_TEXT);
+    tell_refusal(page->writer, refusal, TERMINAL_ROLE_DANGER_TEXT);
     tell_columns(page->writer);
     row.id = AGAIN_ROW;
     row.label = "Read it again";
@@ -175,7 +145,7 @@ static int bring_provider(models_page *page) {
 
 static spisor_status tell_read(models_page *page) {
     if (page->provider_refusal != NULL) {
-        tell_refusal(page, page->provider_refusal, TERMINAL_ROLE_WARNING_TEXT);
+        tell_refusal(page->writer, page->provider_refusal, TERMINAL_ROLE_WARNING_TEXT);
     }
     return tell_with_offers(page);
 }
@@ -202,9 +172,7 @@ static spisor_status tell(void *context, const char *name) {
             tell_unreadable(page, refusal);
         }
     }
-    if (page->news != NULL) {
-        page->writer->status(page->writer->context, page->news, page->news_role);
-    }
+    tell_news(&page->news, page->writer);
     cJSON_Delete(refusal);
     return status;
 }
@@ -217,14 +185,14 @@ static int change_model(models_page *page, const char *wanted) {
                                     "Look again, then choose.";
     cJSON *refusal = NULL;
     config_change change = change_default_model(page->home, page->shown.name, wanted, &refusal);
-    forget_news(page);
+    forget_news(&page->news);
     if (change == CONFIG_OVERTAKEN) {
-        take_news(page, spisor_memory_duplicate_text(OVERTAKEN), TERMINAL_ROLE_WARNING_TEXT);
+        take_news(&page->news, spisor_memory_duplicate_text(OVERTAKEN), TERMINAL_ROLE_WARNING_TEXT);
     } else if (change == CONFIG_REFUSED) {
-        take_news(page, refusal_said(refusal), TERMINAL_ROLE_DANGER_TEXT);
+        take_news(&page->news, refusal_said(refusal), TERMINAL_ROLE_DANGER_TEXT);
     }
     cJSON_Delete(refusal);
-    return change == CONFIG_CHANGED || page->news != NULL;
+    return change == CONFIG_CHANGED || page->news.text != NULL;
 }
 
 /** Opens the list of all models, where a picked one can be told to OpenCode; 0 when memory runs out. */
@@ -233,8 +201,8 @@ static int open_picker(models_page *page) {
         page->writer->go(page->writer->context, PROVIDER_PAGES "pick/" DEFAULT_QUESTION);
         return 1;
     }
-    take_news(page, refusal_said(page->provider_refusal), TERMINAL_ROLE_DANGER_TEXT);
-    return page->news != NULL;
+    take_news(&page->news, refusal_said(page->provider_refusal), TERMINAL_ROLE_DANGER_TEXT);
+    return page->news.text != NULL;
 }
 
 static spisor_status chosen(void *context, const char *name, const char *row, const char *key) {
@@ -243,11 +211,13 @@ static spisor_status chosen(void *context, const char *name, const char *row, co
     if (strcmp(name, MODELS_PAGE) != 0) {
         return SPISOR_MALFORMED;
     }
-    forget_news(page);
+    forget_news(&page->news);
     if (strcmp(key, AGAIN_KEY) == 0) {
         forget_provider(page);
     } else if (strcmp(row, DEFAULT_ROW) == 0 && strcmp(key, CHOOSE_KEY) == 0) {
         is_done = open_picker(page);
+    } else if (strcmp(row, DEFAULT_ROW) == 0 && strcmp(key, OPENCODE_KEY) == 0) {
+        page->writer->go(page->writer->context, OPENCODE_MODELS_PAGE);
     } else if (strcmp(row, DEFAULT_ROW) == 0 && strcmp(key, CLEAR_KEY) == 0 && page->shown.name != NULL) {
         is_done = change_model(page, NULL);
     }
@@ -263,7 +233,7 @@ static spisor_status left(void *context, const char *name) {
     models_page *page = context;
     (void)name;
     page->is_open = 0;
-    forget_news(page);
+    forget_news(&page->news);
     return SPISOR_OK;
 }
 
@@ -274,12 +244,16 @@ static spisor_status draw(void *context, const char *name, const char *area, uin
 
 /* What the pages of the providers tell. */
 
-/** Has the page say that OpenCode would read what stands behind the mark in id as a variant; 0 when memory runs out. */
-static int tell_unnameable(models_page *page, const char *id) {
-    const char *parts[3] = {"OpenCode cannot start with ", id,
+/** Has the page say that OpenCode would read what stands behind the mark in name as a variant; 0 when memory runs out. */
+static int tell_unnameable(models_page *page, const char *name) {
+    const char *parts[3] = {"OpenCode cannot start with ", name,
                             ", since it takes what stands behind # for a variant. Nothing was changed. Choose another one."};
-    take_news(page, spisor_joined_text(parts, 3), TERMINAL_ROLE_WARNING_TEXT);
-    return page->news != NULL;
+    take_news(&page->news, spisor_joined_text(parts, 3), TERMINAL_ROLE_WARNING_TEXT);
+    return page->news.text != NULL;
+}
+
+int models_page_take(models_page *page, const char *name) {
+    return strchr(name, VARIANT_MARK) != NULL ? tell_unnameable(page, name) : change_model(page, name);
 }
 
 static spisor_status take_choice(void *context, const forebay_pages_choice *choice) {
@@ -287,12 +261,9 @@ static spisor_status take_choice(void *context, const forebay_pages_choice *choi
     if (strcmp(choice->question, DEFAULT_QUESTION) != 0 || page->provider == NULL) {
         return SPISOR_REFUSED;
     }
-    if (strchr(choice->id, VARIANT_MARK) != NULL) {
-        return tell_unnameable(page, choice->id) ? SPISOR_OK : SPISOR_OUT_OF_MEMORY;
-    }
     const char *parts[3] = {page->provider, "/", choice->id};
     char *wanted = spisor_joined_text(parts, 3);
-    int is_taken = wanted != NULL && change_model(page, wanted);
+    int is_taken = wanted != NULL && models_page_take(page, wanted);
     spisor_memory_release(wanted);
     return is_taken ? SPISOR_OK : SPISOR_OUT_OF_MEMORY;
 }
@@ -316,5 +287,5 @@ void models_page_start(models_page *page, const shared_pages *shared, const runt
 void models_page_end(models_page *page) {
     free_default_model(&page->shown);
     forget_provider(page);
-    forget_news(page);
+    forget_news(&page->news);
 }

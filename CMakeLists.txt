@@ -36,8 +36,8 @@ spisor_strict_warnings(opencode_loader_objects)
 set_property(SOURCE src/default_model.c src/opencode_config.c APPEND PROPERTY INCLUDE_DIRECTORIES ${opencode_loader_library}/runtime/src)
 
 # What opens a page in a terminal, apart from what this program keeps for OpenCode.
-add_library(opencode_loader_pages OBJECT
-    src/front_door_provider.c src/models_page.c src/open_pages.c src/shared_pages.c)
+add_library(opencode_loader_pages OBJECT src/front_door_provider.c src/models_page.c src/open_pages.c
+    src/opencode_models.c src/opencode_models_page.c src/page_news.c src/page_question.c src/shared_pages.c)
 target_include_directories(opencode_loader_pages PUBLIC src ${opencode_loader_forebay}/include)
 target_link_libraries(opencode_loader_pages PUBLIC spisor_program)
 spisor_strict_warnings(opencode_loader_pages)

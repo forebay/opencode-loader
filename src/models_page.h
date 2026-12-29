@@ -5,11 +5,14 @@
 
 #include "default_model.h"
 #include "forebay/pages.h"
+#include "page_news.h"
 #include "runtime/config.h"
 #include "shared_pages.h"
 #include "terminal/pages.h"
 
 #define MODELS_PAGE "models"
+/** The page that picks from what OpenCode offers by itself (opencode_models_page.h). */
+#define OPENCODE_MODELS_PAGE "opencode-models"
 
 typedef struct models_page {
     /** The pages it stands among, whose services and providers it asks. */
@@ -26,9 +29,8 @@ typedef struct models_page {
     /** The provider OpenCode lists the picked models under, NULL while it is not known, and why it cannot be. */
     char *provider;
     cJSON *provider_refusal;
-    /** What the last key came to, NULL for nothing to say, and its terminal_role. */
-    char *news;
-    uint32_t news_role;
+    /** What the last key came to. */
+    page_news news;
     /** Whether it was told since it was left last. */
     int is_open;
 } models_page;
@@ -38,5 +40,10 @@ void models_page_start(models_page *page, const shared_pages *shared, const runt
                        const char *home);
 
 void models_page_end(models_page *page);
+
+/**
+ * Has OpenCode start with the model it calls name, and the page say where that was not done; 0 when memory runs out.
+ */
+int models_page_take(models_page *page, const char *name);
 
 #endif

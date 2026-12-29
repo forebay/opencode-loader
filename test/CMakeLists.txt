@@ -34,6 +34,17 @@ set_target_properties(models_page_test PROPERTIES SPISOR_TEST_ONLY TRUE)
 spisor_strict_warnings(models_page_test)
 add_test(NAME models_page_test COMMAND models_page_test)
 
+add_executable(opencode_models_page_test opencode_models_page_test.c)
+target_link_libraries(opencode_models_page_test PRIVATE opencode_loader_objects opencode_loader_pages spisor_allocator_counting)
+target_include_directories(opencode_models_page_test PRIVATE ${spisor_library_SOURCE_DIR}/test ${spisor_library_SOURCE_DIR}/src
+    ${spisor_library_SOURCE_DIR}/runtime/test ${spisor_library_SOURCE_DIR}/runtime/src)
+target_compile_definitions(opencode_models_page_test PRIVATE
+    SCRATCH_PATH="${CMAKE_CURRENT_BINARY_DIR}/opencode-models-page-test" OPENCODE_PATH="$<TARGET_FILE:told_application>")
+add_dependencies(opencode_models_page_test told_application)
+set_target_properties(opencode_models_page_test PROPERTIES SPISOR_TEST_ONLY TRUE)
+spisor_strict_warnings(opencode_models_page_test)
+add_test(NAME opencode_models_page_test COMMAND opencode_models_page_test)
+
 spisor_add_host_proof(NAME entry_test SOURCES entry_test.c ${PROJECT_SOURCE_DIR}/src/entry.c ${generated}/entry_script.c)
 target_include_directories(entry_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(entry_test PRIVATE spisor_program)
