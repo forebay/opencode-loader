@@ -53,6 +53,15 @@ static void expect_pages(host_world *world, const char *word, const char *keys, 
     program_free(&run);
 }
 
+static void expect_home(host_world *world) {
+    static const char *const ALONE[] = {NULL};
+    program run;
+    type_command(world, &run, ALONE, "", "xterm");
+    expect_run(&run, 0, NULL, "oc alone");
+    expect_told(world, "home: sessions sign-ins models forebay/providers spisor/plugins\nclosed\n", "oc alone");
+    program_free(&run);
+}
+
 /** Expects `oc` with the NULL-ended words to end with code and say said, and no page to be shown. */
 static void expect_no_page(host_world *world, const char *const *words, const char *kind, int code, const char *said) {
     program run;
@@ -88,6 +97,7 @@ static void its_words_show_the_shared_pages(void) {
     expect_pages(&world, "providers", "", "forebay/providers:\nclosed\n");
     expect_pages(&world, "models", "default enter", "models: default\nforebay/pick/default:\nmodels: default\nclosed\n");
     expect_pages(&world, "accounts", "", "forebay/accounts:\nclosed\n");
+    expect_home(&world);
     finish_world(&world);
 }
 
@@ -110,11 +120,11 @@ static void other_words_show_nothing_and_are_not_repeated(void) {
     static const char *const ALONE[] = {NULL};
     host_world world;
     start_installed_world(&world, "words");
-    expect_no_page(&world, NONE, "xterm", 2, "loader takes models, sign-ins, providers, accounts, plugins, or action");
-    expect_no_page(&world, FOREIGN, "xterm", 2, "loader takes models, sign-ins, providers, accounts, plugins, or action");
-    expect_no_page(&world, FURTHER, "xterm", 2, "loader takes models, sign-ins, providers, accounts, plugins, or action");
+    expect_no_page(&world, NONE, "xterm", 2, "loader takes sessions, models, sign-ins, providers, accounts, plugins, or action");
+    expect_no_page(&world, FOREIGN, "xterm", 2, "loader takes sessions, models, sign-ins, providers, accounts, plugins, or action");
+    expect_no_page(&world, FURTHER, "xterm", 2, "loader takes sessions, models, sign-ins, providers, accounts, plugins, or action");
     expect_no_page(&world, HANDED_OVER, "xterm", 1, "cannot start OpenCode yet");
-    expect_no_page(&world, ALONE, "xterm", 1, "cannot start OpenCode yet");
+    expect_no_page(&world, ALONE, NULL, 1, "cannot start OpenCode yet");
     finish_world(&world);
 }
 
