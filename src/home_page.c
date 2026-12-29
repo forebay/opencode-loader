@@ -18,7 +18,9 @@
 
 #define ENTER_KEY "enter"
 #define AGAIN_KEY "r"
-#define CANNOT_START LOADER_COMMAND " cannot start OpenCode yet. "
+#define CANNOT_START                                                                                          \
+    LOADER_COMMAND " cannot start OpenCode yet. `" OPENCODE_BINARY "` starts it, and `" OPENCODE_BINARY       \
+                   " --continue` takes up the last session."
 #define WORDS_SIZE 128
 
 static const spisor_program_question *const QUESTIONS[HOME_QUESTION_COUNT] = {
@@ -28,6 +30,12 @@ static const spisor_program_question *const QUESTIONS[HOME_QUESTION_COUNT] = {
 
 /** What is known when the page is told. */
 typedef spisor_program_answer home_answers[HOME_QUESTION_COUNT];
+
+/** What OpenCode starts with, or in `unread` why its settings do not tell. */
+typedef struct home_start {
+    default_model model;
+    char *unread;
+} home_start;
 
 static double number_of(const cJSON *object, const char *name) {
     return cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(object, name));
@@ -50,9 +58,24 @@ static void free_answers(home_answers known, int count) {
     }
 }
 
+static void ask_anew(home_page *page) {
+    for (int index = 0; index < HOME_QUESTION_COUNT; index++) {
+        page_question_again(&page->questions[index]);
+    }
+    page->is_service_told_anew = 0;
+}
+
+static void look_at_changes(home_page *page) {
+    int is_changing = page->is_changing != NULL && page->is_changing(page->changing);
+    if (page->was_changing && !is_changing) {
+        ask_anew(page);
+    }
+    page->was_changing = is_changing;
+}
+
 /** Has the service told anew once a command that starts it is over. */
 static void look_at_started_service(home_page *page, const home_answers known) {
-    if (!page->is_service_told_anew && page_question_is_over(&known[HOME_SESSIONS])) {
+    if (!page->is_service_told_anew && page->questions[HOME_SESSIONS].is_asked && page_question_is_over(&known[HOME_SESSIONS])) {
         page->is_service_told_anew = 1;
         page_question_again(&page->questions[HOME_SERVICE]);
     }
@@ -60,6 +83,7 @@ static void look_at_started_service(home_page *page, const home_answers known) {
 
 /** Asks what is due and copies what is known for free_answers; 0 with nothing to free when memory runs out. */
 static int bring_answers(home_page *page, home_answers known) {
+    look_at_changes(page);
     for (int index = 0; index < HOME_QUESTION_COUNT; index++) {
         page_question *question = &page->questions[index];
         int is_brought = question->is_asked || is_due(known, index)
@@ -137,23 +161,58 @@ static void tell_row(const terminal_writer *writer, const char *id, const char *
     writer->row(writer->context, &row);
 }
 
-/** Tells what say makes of the answer there is, or that there is none and why; id is the page the row opens, NULL for none. */
+/**
+ * Tells what say makes of the answer there is, or that there is none; id is the page the row opens, NULL for none. Why
+ * there is none is told with a row the cursor can be on, for any other by tell_reasons.
+ */
 static void tell_answer(const terminal_writer *writer, const char *id, const char *label, const spisor_program_answer *known,
                         const char *(*say)(const cJSON *value, char text[WORDS_SIZE])) {
     char text[WORDS_SIZE];
     const cJSON *value = page_question_value(known);
     int has_failed = known->state == SPISOR_PROGRAM_ASKING_FAILED;
     const char *said = value != NULL ? say(value, text) : has_failed ? "OpenCode did not answer" : "asking";
-    char *about = has_failed ? refusal_said(known->refusal) : NULL;
+    char *about = has_failed && id != NULL ? refusal_said(known->refusal) : NULL;
     uint32_t role = has_failed ? TERMINAL_ROLE_WARNING_TEXT : value == NULL ? TERMINAL_ROLE_TEXT_MUTED : TERMINAL_ROLE_TEXT;
     tell_row(writer, id, label, (terminal_cell){said, role}, about);
     spisor_memory_release(about);
 }
 
-static void tell_start(const terminal_writer *writer, const default_model *model, const char *refusal) {
-    const char *with = refusal != NULL ? "its settings could not be read" : model->name == NULL ? "OpenCode picks the model" : model->name;
-    tell_row(writer, NULL, "Start", (terminal_cell){with, refusal == NULL ? TERMINAL_ROLE_TEXT : TERMINAL_ROLE_WARNING_TEXT},
-             refusal != NULL ? refusal : CANNOT_START "`" OPENCODE_BINARY "` starts it.");
+/** Reads what OpenCode starts with, anew each time, for free_start; 0 with nothing to free when memory runs out. */
+static int read_start(const home_page *page, home_start *start) {
+    cJSON *refusal = NULL;
+    memset(start, 0, sizeof *start);
+    int is_read = read_default_model(page->home, &start->model, &refusal);
+    start->unread = is_read || refusal == NULL ? NULL : refusal_said(refusal);
+    cJSON_Delete(refusal);
+    return is_read || start->unread != NULL;
+}
+
+static void free_start(home_start *start) {
+    spisor_memory_release(start->unread);
+    free_default_model(&start->model);
+}
+
+/** Tells, above the rows, what is wrong with those the cursor is never on. */
+static void tell_reasons(const terminal_writer *writer, const home_answers known, const home_start *start) {
+    static const home_question TOLD[] = {HOME_SERVICE, HOME_USAGE};
+    for (size_t index = 0; index < sizeof TOLD / sizeof *TOLD; index++) {
+        if (known[TOLD[index]].state == SPISOR_PROGRAM_ASKING_FAILED) {
+            tell_refusal(writer, known[TOLD[index]].refusal, TERMINAL_ROLE_WARNING_TEXT);
+        }
+    }
+    if (start->unread != NULL) {
+        writer->text(writer->context, start->unread, TERMINAL_ROLE_WARNING_TEXT);
+    }
+    writer->text(writer->context, CANNOT_START, TERMINAL_ROLE_TEXT_MUTED);
+}
+
+static void tell_start(const terminal_writer *writer, const home_start *start) {
+    const char *name = start->model.name;
+    terminal_cell cell = {name == NULL ? "OpenCode picks the model" : name, TERMINAL_ROLE_TEXT};
+    if (start->unread != NULL) {
+        cell = (terminal_cell){"its settings could not be read", TERMINAL_ROLE_WARNING_TEXT};
+    }
+    tell_row(writer, NULL, "Start", cell, NULL);
 }
 
 /** Tells the session that was used last, nothing where there is none; 0 when memory runs out. */
@@ -169,8 +228,7 @@ static int tell_continue(const terminal_writer *writer, const cJSON *sessions) {
     if (said == NULL) {
         return 0;
     }
-    tell_row(writer, NULL, "Continue", (terminal_cell){said, TERMINAL_ROLE_TEXT},
-             CANNOT_START "`" OPENCODE_BINARY " --continue` takes it up.");
+    tell_row(writer, NULL, "Continue", (terminal_cell){said, TERMINAL_ROLE_TEXT}, NULL);
     spisor_memory_release(said);
     return 1;
 }
@@ -181,12 +239,17 @@ static void tell_column(const terminal_writer *writer, const char *label) {
     writer->column(writer->context, &column);
 }
 
-static void tell_agents(const terminal_writer *writer, const cJSON *agents) {
+static void tell_agents(const terminal_writer *writer, const spisor_program_answer *known) {
+    const cJSON *agents = page_question_value(known);
     const cJSON *agent;
-    if (cJSON_GetArraySize(agents) == 0) {
+    int has_failed = known->state == SPISOR_PROGRAM_ASKING_FAILED;
+    if (cJSON_GetArraySize(agents) == 0 && !has_failed) {
         return;
     }
     writer->heading(writer->context, "Agents with a model of their own");
+    if (has_failed) {
+        tell_refusal(writer, known->refusal, TERMINAL_ROLE_WARNING_TEXT);
+    }
     tell_column(writer, "Agent");
     tell_column(writer, "Model");
     cJSON_ArrayForEach(agent, agents) {
@@ -196,41 +259,42 @@ static void tell_agents(const terminal_writer *writer, const cJSON *agents) {
     }
 }
 
-/** Tells what OpenCode starts with, read anew each time; 0 when memory runs out. */
-static int tell_ways_in(const home_page *page, const home_answers known) {
-    default_model model = {NULL};
-    cJSON *refusal = NULL;
-    int is_read = read_default_model(page->home, &model, &refusal);
-    char *why = is_read || refusal == NULL ? NULL : refusal_said(refusal);
-    int is_whole = is_read || why != NULL;
-    if (is_whole) {
-        tell_start(page->writer, &model, why);
+static void tell_columns(const terminal_writer *writer) {
+    tell_column(writer, "OpenCode");
+    tell_column(writer, "How it stands");
+}
+
+/** Tells how OpenCode stands; 0 when memory runs out. */
+static int tell_opencode(const home_page *page, const home_answers known) {
+    const terminal_writer *writer = page->writer;
+    home_start start;
+    if (!read_start(page, &start)) {
+        return 0;
     }
-    spisor_memory_release(why);
-    cJSON_Delete(refusal);
-    free_default_model(&model);
-    return is_whole && tell_continue(page->writer, page_question_value(&known[HOME_SESSIONS]));
+    tell_reasons(writer, known, &start);
+    tell_columns(writer);
+    tell_answer(writer, NULL, "Background service", &known[HOME_SERVICE], service_said);
+    tell_answer(writer, NULL, "Last 7 days", &known[HOME_USAGE], usage_said);
+    tell_start(writer, &start);
+    free_start(&start);
+    int is_whole = tell_continue(writer, page_question_value(&known[HOME_SESSIONS]));
+    tell_answer(writer, SESSIONS_PAGE, "Sessions", &known[HOME_SESSIONS], sessions_said);
+    tell_answer(writer, SIGN_INS_PAGE, "Sign-ins", &known[HOME_SIGN_INS], sign_ins_said);
+    return is_whole;
 }
 
 static int tell_known(const home_page *page, const home_answers known) {
     const terminal_writer *writer = page->writer;
-    tell_column(writer, "OpenCode");
-    tell_column(writer, "How it stands");
     int is_there = page->opencode.binary != NULL;
-    if (is_there) {
-        tell_answer(writer, NULL, "Background service", &known[HOME_SERVICE], service_said);
-        tell_answer(writer, NULL, "Last 7 days", &known[HOME_USAGE], usage_said);
-    }
-    int is_whole = !is_there || tell_ways_in(page, known);
-    if (is_there) {
-        tell_answer(writer, SESSIONS_PAGE, "Sessions", &known[HOME_SESSIONS], sessions_said);
-        tell_answer(writer, SIGN_INS_PAGE, "Sign-ins", &known[HOME_SIGN_INS], sign_ins_said);
+    int is_whole = !is_there || tell_opencode(page, known);
+    if (!is_there) {
+        tell_columns(writer);
     }
     tell_row(writer, MODELS_PAGE, "Models", (terminal_cell){"what OpenCode starts with", TERMINAL_ROLE_TEXT_MUTED}, NULL);
     tell_row(writer, PROVIDER_PAGES "providers", "Providers", (terminal_cell){"yours, for every program", TERMINAL_ROLE_TEXT_MUTED},
              NULL);
     tell_row(writer, PLUGIN_PAGES "plugins", "Plugins", (terminal_cell){"those of spisor", TERMINAL_ROLE_TEXT_MUTED}, NULL);
-    tell_agents(writer, page_question_value(&known[HOME_AGENTS]));
+    tell_agents(writer, &known[HOME_AGENTS]);
     return is_whole;
 }
 
@@ -259,12 +323,13 @@ static spisor_status chosen(void *context, const char *name, const char *row, co
         return SPISOR_MALFORMED;
     }
     if (strcmp(key, AGAIN_KEY) == 0) {
-        for (int index = 0; index < HOME_QUESTION_COUNT; index++) {
-            page_question_again(&page->questions[index]);
-        }
-        page->is_service_told_anew = 0;
+        ask_anew(page);
     }
-    return strcmp(key, ENTER_KEY) == 0 ? page->writer->go(page->writer->context, row) : SPISOR_OK;
+    if (strcmp(key, ENTER_KEY) != 0) {
+        return SPISOR_OK;
+    }
+    ask_anew(page);
+    return page->writer->go(page->writer->context, row);
 }
 
 static spisor_status filled(void *context, const char *name, const char *field, const char *value) {

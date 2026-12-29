@@ -38,7 +38,7 @@ set_property(SOURCE src/default_model.c src/opencode_config.c APPEND PROPERTY IN
 
 # What opens a page in a terminal, apart from what this program keeps for OpenCode.
 add_library(opencode_loader_pages OBJECT src/front_door_provider.c src/home_page.c src/models_page.c src/open_pages.c
-    src/opencode_answers.c src/opencode_models.c src/opencode_models_page.c src/page_news.c src/page_question.c
+    src/opencode_answers.c src/opencode_models.c src/opencode_models_page.c src/page_change.c src/page_news.c src/page_question.c
     src/session_words.c src/sessions_page.c src/shared_pages.c src/sign_ins.c src/sign_ins_page.c)
 target_include_directories(opencode_loader_pages PUBLIC src ${opencode_loader_forebay}/include)
 target_link_libraries(opencode_loader_pages PUBLIC spisor_program)

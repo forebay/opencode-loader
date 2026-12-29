@@ -153,6 +153,25 @@ static void only_names_are_told(void) {
     end_scene();
 }
 
+static void expect_unknown_form(const char *output) {
+    start_scene(output, "{}");
+    open_list();
+    book_expect(&now.book, "text opencode models answered in a form oc does not know.");
+    book_expect_not(&now.book, "Sign in to a service first");
+    CHECK(now.book.id_count == 0);
+    end_scene();
+}
+
+static void what_names_no_model_is_told_as_unknown(void) {
+    expect_unknown_form("https://opencode.ai/news\n");
+    expect_unknown_form("id: cloud/big\nid: cloud/small\n");
+    start_scene("https://opencode.ai/news\ncloud/one\ncloud/one\n", "{}");
+    open_list();
+    book_expect(&now.book, "heading cloud\nrow one\n");
+    CHECK(now.book.id_count == 1);
+    end_scene();
+}
+
 static void no_model_and_a_failure_are_told(void) {
     start_scene("", "{}");
     open_list();
@@ -205,6 +224,7 @@ int main(void) {
     a_model_opencode_offers_is_what_it_starts_with();
     what_opencode_would_read_otherwise_is_not_taken();
     only_names_are_told();
+    what_names_no_model_is_told_as_unknown();
     no_model_and_a_failure_are_told();
     without_opencode_nothing_is_asked();
     memory_that_runs_out_is_told(FAIL_ONE_ALLOCATION);

@@ -7,6 +7,8 @@
 #define MINUTE INT64_C(60000)
 #define HOUR (60 * MINUTE)
 #define DAY (24 * HOUR)
+/** The last moment a date of JavaScript can be, in milliseconds since 1970. */
+#define LATEST_MOMENT 8.64e15
 
 const char *session_title(const cJSON *session) {
     const char *title = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(session, "title"));
@@ -20,7 +22,12 @@ static int64_t now_milliseconds(void) {
 }
 
 void session_age(char text[SESSION_AGE_SIZE], const cJSON *session) {
-    int64_t passed = now_milliseconds() - (int64_t)cJSON_GetObjectItemCaseSensitive(session, "updated")->valuedouble;
+    double updated = cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(session, "updated"));
+    if (!(updated >= 0 && updated <= LATEST_MOMENT)) {
+        snprintf(text, SESSION_AGE_SIZE, "at an unknown time");
+        return;
+    }
+    int64_t passed = now_milliseconds() - (int64_t)updated;
     int64_t unit = passed >= DAY ? DAY : passed >= HOUR ? HOUR : MINUTE;
     const char *name = unit == DAY ? "day" : unit == HOUR ? "hour" : "minute";
     long long count = (long long)(passed / unit);

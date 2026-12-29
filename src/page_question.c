@@ -11,8 +11,7 @@ int page_question_bring(page_question *question, const spisor_program_asked_plac
         return 0;
     }
     if (!question->is_asked) {
-        spisor_program_ask(question->asker, NULL);
-        question->is_asked = 1;
+        question->is_asked = spisor_program_ask(question->asker, NULL);
     }
     return spisor_program_look_at_answer(question->asker, known);
 }
