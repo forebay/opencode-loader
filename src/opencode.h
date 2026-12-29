@@ -16,8 +16,6 @@
 #define FRONT_DOOR_PLUGIN "opencode-proxy"
 /** The command the user types. */
 #define LOADER_COMMAND "oc"
-/** Names OpenCode's folder for this loader alone, before what OpenCode itself reads. */
-#define LOADER_HOME_VARIABLE "HUB_OPENCODE_DIR"
 #define LOADER_ENTRY_FILE "spisor-" LOADER_ID ".js"
 
 /** The host that runs opencode-proxy, which is written in TypeScript, inside OpenCode. */

@@ -3,7 +3,7 @@
 
 #include "program/program.h"
 
-#define OPENCODE_HOME_PLACE_COUNT 4
+#define OPENCODE_HOME_PLACE_COUNT 3
 
 /**
  * Where OpenCode's folder is, the one with its settings and plugins, for spisor_program_find_home.

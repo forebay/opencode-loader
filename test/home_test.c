@@ -60,17 +60,12 @@ static void expect_home(const variable *variables, const char *folder, const cha
 }
 
 static void the_home_is_the_first_that_is_named(void) {
-    static const variable ALL[MOST_VARIABLES] = {{"HUB_OPENCODE_DIR", ROOT "hub"},
-                                                 {"OPENCODE_CONFIG_DIR", ROOT "own"},
+    static const variable ALL[MOST_VARIABLES] = {{"OPENCODE_CONFIG_DIR", ROOT "own"},
                                                  {"XDG_CONFIG_HOME", ROOT "xdg"},
                                                  {"HOME", USER}};
-    static const variable BESIDE_EMPTY[MOST_VARIABLES] = {{"HUB_OPENCODE_DIR", ""},
-                                                          {"OPENCODE_CONFIG_DIR", ROOT "own"},
-                                                          {"HOME", USER}};
     static const variable XDG[MOST_VARIABLES] = {{"XDG_CONFIG_HOME", ROOT "xdg"}, {"HOME", USER}};
     static const variable USER_ALONE[MOST_VARIABLES] = {{"HOME", USER}};
-    expect_home(ALL, ROOT "hub", ".", "the one for this loader");
-    expect_home(BESIDE_EMPTY, ROOT "own", ".", "OpenCode's own");
+    expect_home(ALL, ROOT "own", ".", "OpenCode's own");
     expect_home(XDG, ROOT "xdg", "opencode", "below an absolute XDG_CONFIG_HOME");
     expect_home(USER_ALONE, USER, ".config/opencode", "the user's");
 }
@@ -93,12 +88,10 @@ static void expect_refused(const variable *variables, const char *said, const ch
 }
 
 static void what_names_no_home_is_refused(void) {
-    static const variable HUB[MOST_VARIABLES] = {{"HUB_OPENCODE_DIR", "hub"}, {"HOME", USER}};
     static const variable OWN[MOST_VARIABLES] = {{"OPENCODE_CONFIG_DIR", "./own"}, {"HOME", USER}};
     static const variable XDG[MOST_VARIABLES] = {{"XDG_CONFIG_HOME", "xdg"}, {"HOME", USER}};
     static const variable USER_RELATIVE[MOST_VARIABLES] = {{"HOME", "maria"}};
     static const variable NOTHING[MOST_VARIABLES] = {{"PATH", ROOT "bin"}};
-    expect_refused(HUB, "HUB_OPENCODE_DIR", "a relative folder for this loader");
     expect_refused(OWN, "OPENCODE_CONFIG_DIR", "a relative folder of OpenCode's");
     expect_refused(XDG, "XDG_CONFIG_HOME", "a relative XDG_CONFIG_HOME, below which OpenCode finds no plugin");
     expect_refused(USER_RELATIVE, "HOME", "a relative home of the user");
