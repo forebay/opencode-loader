@@ -36,6 +36,7 @@ static struct {
     const char *picked;
     /** What the setting of the front door says, NULL to refuse it. */
     const char *provider;
+    int is_switch;
     spisor_status taken;
     models_page *page;
 } stand_in;
@@ -80,7 +81,7 @@ static spisor_status get(void *context, const runtime_config_plugin *plugin, con
         refusal->fix = "ask for it";
         return SPISOR_REFUSED;
     }
-    value->root.kind = SPISOR_VALUE_TEXT;
+    value->root.kind = stand_in.is_switch ? SPISOR_VALUE_BOOLEAN : SPISOR_VALUE_TEXT;
     value->root.text = stand_in.provider;
     return SPISOR_OK;
 }
@@ -311,6 +312,14 @@ static void a_setting_that_is_refused_is_told(void) {
     end_scene(&now);
 }
 
+static void a_setting_that_is_no_text_is_told(void) {
+    start_scene(&now, NULL);
+    stand_in.is_switch = 1;
+    book_open(&now.book, MODELS_PAGE);
+    book_expect(&now.book, "the setting opencode.providerId of opencode-proxy is no text. Set it under");
+    end_scene(&now);
+}
+
 static void the_answer_to_another_question_is_not_taken(void) {
     const forebay_pages_choice choice = {sizeof choice, "another", "plum:one", "Stone One", "plum", "one"};
     start_scene(&now, NULL);
@@ -389,6 +398,7 @@ int main(void) {
     a_provider_opencode_would_read_otherwise_is_told();
     the_provider_is_read_again();
     a_setting_that_is_refused_is_told();
+    a_setting_that_is_no_text_is_told();
     the_answer_to_another_question_is_not_taken();
     what_an_ended_write_left_goes_when_the_page_opens();
     in_every_failure_mode(memory_that_runs_out_is_told);
