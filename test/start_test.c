@@ -258,6 +258,32 @@ static void an_opencode_that_is_too_old_is_named_and_not_started(void) {
     finish_world(&world);
 }
 
+/** Starts OpenCode, whose version comes only after silence milliseconds, and expects the wait to be told or not. */
+static void expect_wait(host_world *world, long silence, int is_told) {
+    static const char *const WORDS[] = {".", NULL};
+    program run;
+    forget_in(world->signals, "calls");
+    forget_in(world->signals, "version.started");
+    forget_in(world->signals, "version.go");
+    write_in(world->signals, "version.hang", "");
+    type_words(world, &run, WORDS, NOTHING_MORE);
+    wait_for(world->signals, "version.started");
+    runtime_pause_milliseconds(silence);
+    write_in(world->signals, "version.go", "");
+    CHECK(program_finish(&run, 60000) == 0);
+    CHECK((strstr(run.err, "has not said yet which version it is") != NULL) == is_told);
+    expect_calls(world, "--standalone .\n", "after the wait");
+    program_free(&run);
+}
+
+static void a_long_wait_for_the_version_is_told(void) {
+    host_world world;
+    start_installed_world(&world, "slow");
+    expect_wait(&world, 0, 0);
+    expect_wait(&world, 4000, 1);
+    finish_world(&world);
+}
+
 static void a_front_door_that_is_switched_off_is_told_and_opencode_starts(void) {
     static const char *const WORDS[] = {".", NULL};
     host_world world;
@@ -306,6 +332,7 @@ int main(void) {
     a_variable_opencode_does_not_know_moves_no_entry();
     where_opencode_would_read_another_folder_nothing_starts();
     an_opencode_that_is_too_old_is_named_and_not_started();
+    a_long_wait_for_the_version_is_told();
     a_front_door_that_is_switched_off_is_told_and_opencode_starts();
     a_refusal_repeats_nothing_that_was_typed();
     a_note_that_cannot_be_read_is_told();
