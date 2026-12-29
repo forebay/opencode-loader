@@ -262,7 +262,7 @@ export async function startHost() {
   const { offers = true, start, setUp, ended = new Promise(() => {}), isBare = async () => true } = behaviour(number, isStopped);
   await start?.();
   const frontDoor = async (context) => {
-    await setUp?.();
+    await setUp?.(context);
     const models = offers ? [{ id: ${JSON.stringify(MODEL)} }] : [];
     const adding = await context.provider.transform((editor) => editor.add({ info: { id: "forebay", name: "forebay", settings: { baseURL: "https://host.invalid/v1" } }, models }));
     await context.session.hook("http.request", (event) => void (event.response = Response.json({ content: [{ text: "host " + number }] })), { providerID: "forebay" });
@@ -799,6 +799,14 @@ describe.sequential("the entry the loader writes into OpenCode's plugins folder"
         changedBound(home, "STOP_BOUND_MILLISECONDS", 1000);
         const report = await behaving<Asked & { later: string }>("stuckAtSwap", "(number) => ({ setUp: () => (number === 1 ? new Promise((resolve) => setTimeout(resolve, 4000)) : undefined) })");
         expect(report).toMatchObject({ outcome: "host 2", later: "host 2" });
+      }, RUN_TIMEOUT_MILLISECONDS);
+
+      it("has no front door look at the models but the one of the host that serves, however late another sets up", async () => {
+        changedBound(home, "STOP_BOUND_MILLISECONDS", 1000);
+        const looks = "async (context) => { const look = (when) => context.model.transform((editor) => void (globalThis.modelLooks ??= []).push(when + number + editor.default.get()?.providerID)); "
+          + "await look(\"early \"); if (number === 1) await new Promise((resolve) => setTimeout(resolve, 4000)); await look(\"late \"); }";
+        const report = await behaving<Asked & { looks: string[] }>("stuckAtSwap", `(number) => ({ setUp: ${looks} })`);
+        expect(report).toMatchObject({ outcome: "host 2", looks: ["late 2own"] });
       }, RUN_TIMEOUT_MILLISECONDS);
 
       it("has the next host answer a request whose own was stopped and never judged it", async () => {
