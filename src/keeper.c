@@ -74,15 +74,21 @@ int opencode_may_keep(int count, char **arguments, int *code) {
     return 1;
 }
 
+static int is_over(void) {
+    return cli_stop_code() != 0 || opencode_is_unneeded();
+}
+
 /** A layer that leaves keeps its time unless a signal asks, so that the end of OpenCode cuts none of its work off. */
-static int asks_to_stop(void *context, opencode_wait wait) {
+static spisor_status end_wait_when_over(void *context, uint32_t wait) {
     (void)context;
-    return cli_stop_code() != 0 || (wait == OPENCODE_OPENING && opencode_is_unneeded());
+    return cli_stop_code() != 0 || (wait == RUNTIME_LAYERS_WAIT_OPENING && opencode_is_unneeded()) ? SPISOR_REFUSED : SPISOR_OK;
 }
 
 /** Says what a layer warns of on standard error, which OpenCode's entry passes on. */
-static void say(void *program, const char *text, const char *fix) {
+static spisor_status say(void *program, const char *text, const char *fix, uint32_t is_passing) {
+    (void)is_passing;
     spisor_program_say(program, text, fix);
+    return SPISOR_OK;
 }
 
 /** Whether now has a layer that known has not, or has in another run. */
@@ -114,7 +120,7 @@ static void hold(opencode_layers *layers, double application) {
     cJSON *serving = opencode_look_at_layers(layers);
     opencode_hold_layers_for(layers, application);
     cli_write(0, READY_LINE);
-    for (int step = 1; !asks_to_stop(NULL, OPENCODE_OPENING); step++) {
+    for (int step = 1; !is_over(); step++) {
         pause_a_step();
         if (step % STEPS_PER_LOOK == 0) {
             say_what_changed(layers, &serving);
@@ -125,7 +131,7 @@ static void hold(opencode_layers *layers, double application) {
 
 int opencode_keep(spisor_program *program, int count, char **arguments) {
     double application = process_named(count, arguments);
-    opencode_listener listener = {program, asks_to_stop, say};
+    const runtime_layers_caller caller = {sizeof caller, program, say, end_wait_when_over};
     opencode_layers *layers = NULL;
     cJSON *refusal = NULL;
     cli_take_stops();
@@ -133,10 +139,10 @@ int opencode_keep(spisor_program *program, int count, char **arguments) {
     if (!opencode_await_input()) {
         return cli_refuse(NULL);
     }
-    opencode_opening opening = opencode_open_layers(program, &listener, &layers, &refusal);
-    if (opening == OPENCODE_OPENED) {
+    spisor_program_layers_outcome outcome = opencode_open_layers(program, 1, &caller, &layers, &refusal);
+    if (outcome == SPISOR_PROGRAM_LAYERS_FORMED) {
         hold(layers, application);
         opencode_close_layers(layers);
     }
-    return opening == OPENCODE_REFUSED ? cli_refuse(refusal) : cli_stop_code();
+    return outcome == SPISOR_PROGRAM_LAYERS_FAILED ? cli_refuse(refusal) : cli_stop_code();
 }

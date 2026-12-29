@@ -23,6 +23,12 @@ int read_default_model(const char *home, default_model *model, cJSON **refusal);
 void free_default_model(default_model *model);
 
 /**
+ * Reads `default_agent` from home, the id of the agent OpenCode is to start with, freed, NULL for none; 0 as
+ * read_default_model. What names none is passed over, since OpenCode itself says so.
+ */
+int read_default_agent(const char *home, char **agent, cJSON **refusal);
+
+/**
  * Sets it to wanted where it still is seen, what the user was shown for it, NULL for none; OVERTAKEN when it is not. With
  * wanted NULL OpenCode is to decide, so every `model` of both files goes. Every other byte stays, comments among them.
  * REFUSED as read_default_model.

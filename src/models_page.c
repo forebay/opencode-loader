@@ -143,6 +143,39 @@ static int bring_provider(models_page *page) {
     return page->provider != NULL || page->provider_refusal != NULL;
 }
 
+/** Adds the names that are there by offers to kept; 0 when memory runs out. */
+static int keep_offered(const models_page *page, const cJSON *names, const forebay_pages_offers_answer *offers, cJSON *kept,
+                        int *is_settled) {
+    const cJSON *name;
+    int is_whole = kept != NULL;
+    *is_settled = 1;
+    cJSON_ArrayForEach(name, names) {
+        const char *id = own_model(page, name->valuestring);
+        int is_there = id == NULL || offered_model(offers, id) != NULL;
+        cJSON *copy = is_whole && is_there ? cJSON_CreateString(name->valuestring) : NULL;
+        is_whole = is_whole && (!is_there || (copy != NULL && cJSON_AddItemToArray(kept, copy)));
+        *is_settled = *is_settled && (is_there || have_all_said(offers));
+    }
+    return is_whole;
+}
+
+cJSON *models_page_still_offered(models_page *page, const cJSON *names, int *is_settled) {
+    const forebay_pages_definition *providers = page->shared->provider_service;
+    forebay_pages_offers_answer offers = SPISOR_INIT(forebay_pages_offers_answer);
+    spisor_refusal why = SPISOR_INIT(spisor_refusal);
+    cJSON *kept = cJSON_CreateArray();
+    int is_whole = bring_provider(page) && providers->offers(providers->context, page->shared->provider_pages, &offers,
+                                                             &why) == SPISOR_OK &&
+                   keep_offered(page, names, &offers, kept, is_settled);
+    providers->release_offers_answer(providers->context, &offers);
+    providers->release_refusal(providers->context, &why);
+    if (!is_whole) {
+        cJSON_Delete(kept);
+        return NULL;
+    }
+    return kept;
+}
+
 static spisor_status tell_read(models_page *page) {
     if (page->provider_refusal != NULL) {
         tell_refusal(page->writer, page->provider_refusal, TERMINAL_ROLE_WARNING_TEXT);

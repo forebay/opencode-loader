@@ -42,6 +42,15 @@ void models_page_start(models_page *page, const shared_pages *shared, const runt
 void models_page_end(models_page *page);
 
 /**
+ * Those of names, models as OpenCode lists them, that are there by what the user's providers offer now, those of all others
+ * included; freed, NULL when memory runs out. *is_settled is 0 while a provider has not said yet what it offers, whose
+ * models are left out until then.
+ *
+ * @implNote opencode-proxy goes on listing in OpenCode what a provider took back.
+ */
+cJSON *models_page_still_offered(models_page *page, const cJSON *names, int *is_settled);
+
+/**
  * Has OpenCode start with the model it calls name, and the page say where that was not done; 0 when memory runs out.
  */
 int models_page_take(models_page *page, const char *name);

@@ -56,7 +56,7 @@ void page_change_finish(spisor_program_asker *change, page_change_words words, u
         say_what_came(change, words.done);
     } else {
         spisor_program_stop_asker(change);
-        say_line("It was not done in time and is ended now. Look at the list again to see how it is.");
+        say_line("It was not done in time, and OpenCode goes on with it by itself. Look at the list again to see how it is.");
     }
     spisor_memory_release(words.doing);
     spisor_memory_release(words.done);
