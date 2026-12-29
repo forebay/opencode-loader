@@ -51,7 +51,7 @@
       "at": [
         "github:1427561829"
       ],
-      "commit": "8c93b2e5220c82c707b99ff4228192d4ef2944e7",
+      "commit": "1ca2c3154b8ba59803ca78b98a093a54f36e7118",
       "path": "siblings/typescript",
       "nested": [
         "core",
@@ -65,7 +65,7 @@
       "at": [
         "github:1434914426"
       ],
-      "commit": "ded99d967c84fbcff6e7729b935716582006452e",
+      "commit": "17d9a7718212a381490a7ee2d4e4bade1c1aef43",
       "path": "siblings/library"
     },
     {
@@ -73,7 +73,7 @@
       "at": [
         "github:1434954468"
       ],
-      "commit": "8a6a16834ed3fece7d29d95b03f0b3fdb76d1be6",
+      "commit": "4b4957f3be2d1f097adfe91c1d07f6db44ee5897",
       "path": "siblings/forebay-library",
       "nested": [
         "library",
@@ -90,7 +90,7 @@
       "at": [
         "github:1302024860"
       ],
-      "commit": "be50d8ef27ac0701ecd58c829652355055ab6396",
+      "commit": "8dea934ba0e8a7085653220f54ef88f3439d5931",
       "path": "siblings/opencode-proxy"
     },
     {
@@ -98,7 +98,7 @@
       "at": [
         "github:1273458748"
       ],
-      "commit": "ed2aabedf7a9d60f46d784fd9e26f30828a5211e",
+      "commit": "486cbaf2f410fcba0345182637ca655eca0183a3",
       "path": "siblings/provider-stub",
       "nested": [
         "forebay-library",
@@ -116,7 +116,7 @@
       "at": [
         "github:1455223370"
       ],
-      "commit": "2d3e5fcec08f7573f445bebafe6bad6c16122386",
+      "commit": "536ddaae53c1aec389356eff300286fc44a5bc5e",
       "path": "siblings/core"
     },
     {
@@ -124,7 +124,7 @@
       "at": [
         "github:1456093642"
       ],
-      "commit": "f10d05d1f3d23a64e7ffd4bdac29e472488054cb",
+      "commit": "e9596ca1076ae831d24489d1f704d1605b578935",
       "path": "siblings/standard"
     },
     {
@@ -132,7 +132,7 @@
       "at": [
         "github:1457141747"
       ],
-      "commit": "7da040cf8f866d7783382e928a808dbf0d53c1e8",
+      "commit": "03b59792cd670b6350d1fadcca2bd850a0476b05",
       "path": "siblings/c"
     },
     {
@@ -148,7 +148,7 @@
       "at": [
         "github:1472199689"
       ],
-      "commit": "e89a3034f307b3e517c0f19e4d620d8988d7a945",
+      "commit": "23b176faf1d1c29b516bbb8cf00dacbf18d31baa",
       "path": "siblings/naula"
     },
     {
@@ -156,7 +156,7 @@
       "at": [
         "github:1485076390"
       ],
-      "commit": "3f1459cf455cb00951c990581e1c5bac991c9d66",
+      "commit": "03e6728ab876c569d2f7cfc50c268d11a0747229",
       "path": "siblings/download"
     }
   ]
