@@ -34,6 +34,17 @@ set_target_properties(models_page_test PROPERTIES SPISOR_TEST_ONLY TRUE)
 spisor_strict_warnings(models_page_test)
 add_test(NAME models_page_test COMMAND models_page_test)
 
+add_executable(sign_ins_page_test sign_ins_page_test.c)
+target_link_libraries(sign_ins_page_test PRIVATE opencode_loader_objects opencode_loader_pages spisor_allocator_counting)
+target_include_directories(sign_ins_page_test PRIVATE ${spisor_library_SOURCE_DIR}/test ${spisor_library_SOURCE_DIR}/src
+    ${spisor_library_SOURCE_DIR}/runtime/test ${spisor_library_SOURCE_DIR}/runtime/src)
+target_compile_definitions(sign_ins_page_test PRIVATE SCRATCH_PATH="${CMAKE_CURRENT_BINARY_DIR}/sign-ins-page-test"
+    OPENCODE_PATH="$<TARGET_FILE:told_application>")
+add_dependencies(sign_ins_page_test told_application)
+set_target_properties(sign_ins_page_test PROPERTIES SPISOR_TEST_ONLY TRUE)
+spisor_strict_warnings(sign_ins_page_test)
+add_test(NAME sign_ins_page_test COMMAND sign_ins_page_test)
+
 add_executable(opencode_models_page_test opencode_models_page_test.c)
 target_link_libraries(opencode_models_page_test PRIVATE opencode_loader_objects opencode_loader_pages spisor_allocator_counting)
 target_include_directories(opencode_models_page_test PRIVATE ${spisor_library_SOURCE_DIR}/test ${spisor_library_SOURCE_DIR}/src

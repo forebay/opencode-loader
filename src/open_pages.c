@@ -9,6 +9,7 @@
 #include "opencode_models_page.h"
 #include "program/pages.h"
 #include "shared_pages.h"
+#include "sign_ins_page.h"
 #include "spisor/allocation.h"
 
 /** One time the pages are open: those every loader has, and `oc`'s own. */
@@ -16,6 +17,7 @@ typedef struct pages_run {
     shared_pages shared;
     models_page models;
     opencode_models_page offered;
+    sign_ins_page sign_ins;
     opencode_command opencode;
     char *home;
 } pages_run;
@@ -33,6 +35,7 @@ static const terminal_program *prepare(void *context, cJSON **refusal) {
     }
     int is_found = run->home != NULL && opencode_find_command(program, &run->opencode, refusal);
     opencode_models_page_start(&run->offered, &run->models, run->opencode.path, run->shared.environment);
+    sign_ins_page_start(&run->sign_ins, run->opencode.path, run->shared.environment);
     return is_found ? told : NULL;
 }
 
@@ -40,10 +43,12 @@ static int open_in(void *context, const terminal_writer *writer, cJSON **refusal
     pages_run *run = context;
     run->models.writer = writer;
     run->offered.writer = writer;
+    run->sign_ins.writer = writer;
     return shared_pages_open(&run->shared, writer, refusal) &&
            spisor_program_add_page_part(&run->shared.table, (spisor_program_page_part){MODELS_PAGE, &run->models.program}) &&
            spisor_program_add_page_part(&run->shared.table,
-                                        (spisor_program_page_part){OPENCODE_MODELS_PAGE, &run->offered.program});
+                                        (spisor_program_page_part){OPENCODE_MODELS_PAGE, &run->offered.program}) &&
+           spisor_program_add_page_part(&run->shared.table, (spisor_program_page_part){SIGN_INS_PAGE, &run->sign_ins.program});
 }
 
 static void end_run(void *context, int is_signalled) {
@@ -51,6 +56,7 @@ static void end_run(void *context, int is_signalled) {
     shared_pages_close(&run->shared, is_signalled);
     models_page_end(&run->models);
     opencode_models_page_end(&run->offered);
+    sign_ins_page_end(&run->sign_ins);
     opencode_free_command(&run->opencode);
     spisor_memory_release(run->home);
 }
