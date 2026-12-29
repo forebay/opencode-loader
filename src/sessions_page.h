@@ -25,7 +25,10 @@ typedef struct sessions_page {
 /** Makes page's program; binary, NULL for none, and environment live until sessions_page_end. */
 void sessions_page_start(sessions_page *page, const char *binary, const cJSON *environment);
 
-/** Waits some seconds for a deletion that runs. */
-void sessions_page_end(sessions_page *page);
+/** Whether OpenCode is deleting a session. */
+int sessions_page_is_changing(const sessions_page *page);
+
+/** Ends page, a deletion the user has not been told of as page_change_finish does. */
+void sessions_page_end(sessions_page *page, unsigned patience_milliseconds);
 
 #endif

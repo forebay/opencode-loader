@@ -24,7 +24,7 @@ int page_question_look(page_question *question, spisor_program_answer *known);
 /** Whether an answer came, or none will. */
 int page_question_is_over(const spisor_program_answer *known);
 
-/** Has the next page_question_bring ask anew. */
+/** Has the next page_question_bring ask anew, or a later one where the question still runs, whose answer is of before. */
 void page_question_again(page_question *question);
 
 /** For a page that is left: ends the question where it is still asked. */

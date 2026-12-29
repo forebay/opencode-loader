@@ -9,7 +9,7 @@ const char *session_title(const cJSON *session);
 
 #define SESSION_AGE_SIZE 48
 
-/** Writes how long ago session was used last, in the largest unit that fills: `18 minutes ago`. */
+/** Writes how long ago session was used last, in the largest unit that fills: `18 minutes ago`, or `at an unknown time`. */
 void session_age(char text[SESSION_AGE_SIZE], const cJSON *session);
 
 #endif

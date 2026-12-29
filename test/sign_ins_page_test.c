@@ -86,7 +86,7 @@ static void start_scene(const char *answer) {
 
 static void end_scene(void) {
     book_end(&now.book);
-    sign_ins_page_end(&now.page);
+    sign_ins_page_end(&now.page, 0);
     cJSON_Delete(now.environment);
 }
 
@@ -248,6 +248,22 @@ static void no_sign_in_and_an_unknown_form_are_told(void) {
     expect_answer_told("[" SERVICE("plum", "Plum", SAVED("cred_1", "x", "passkey")) "]", "told Plum | x | passkey | in use");
 }
 
+static void an_account_that_is_told_twice_is_listed_and_used_once(void) {
+    open_answered("[" SERVICE("openrouter", "OpenRouter", WORK ", " PERSONAL ", " PERSONAL) "]");
+    book_expect(&now.book, "row OpenRouter | personal | an API key | \n");
+    CHECK(now.book.id_count == 2);
+    book_choose(&now.book, SECOND_ROW);
+    book_wait(&now.book);
+    book_expect(&now.book, "status OpenCode uses personal for OpenRouter");
+    end_scene();
+}
+
+/** OpenCode would read such a word as an option. */
+static void what_looks_like_an_option_has_no_key(void) {
+    expect_answer_told("[" SERVICE("plum", "Plum", WORK ", " SAVED("--help", "odd", "key")) "]", "told Plum | odd | an API key | \n");
+    expect_answer_told("[" SERVICE("-p", "Pear", WORK ", " PERSONAL) "]", "told Pear | personal | an API key | \n");
+}
+
 /** OpenCode may come to tell more of an account one day. */
 static void nothing_but_what_is_shown_is_taken(void) {
     start_scene("[" SERVICE("plum", "Plum", "{\"type\": \"credential\", \"id\": \"c\", \"label\": \"x\", \"method\": \"key\", \"value\": \"sk-secret\"}") "]");
@@ -306,6 +322,8 @@ int main(void) {
     the_list_is_asked_for_again();
     a_list_that_fails_keeps_what_was_known();
     no_sign_in_and_an_unknown_form_are_told();
+    an_account_that_is_told_twice_is_listed_and_used_once();
+    what_looks_like_an_option_has_no_key();
     nothing_but_what_is_shown_is_taken();
     without_opencode_nothing_is_asked();
     memory_that_runs_out_is_told(FAIL_ONE_ALLOCATION);
