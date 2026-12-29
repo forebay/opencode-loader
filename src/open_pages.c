@@ -2,9 +2,11 @@
 
 #include "cli/output.h"
 #include "cli/words.h"
+#include "find_command.h"
 #include "home.h"
 #include "models_page.h"
 #include "opencode.h"
+#include "opencode_models_page.h"
 #include "program/pages.h"
 #include "shared_pages.h"
 #include "spisor/allocation.h"
@@ -13,6 +15,8 @@
 typedef struct pages_run {
     shared_pages shared;
     models_page models;
+    opencode_models_page offered;
+    opencode_command opencode;
     char *home;
 } pages_run;
 
@@ -27,21 +31,27 @@ static const terminal_program *prepare(void *context, cJSON **refusal) {
         models_page_start(&run->models, &run->shared, config, run->home);
         run->shared.chooser = &run->models.chooser;
     }
-    return run->home == NULL ? NULL : told;
+    int is_found = run->home != NULL && opencode_find_command(program, &run->opencode, refusal);
+    opencode_models_page_start(&run->offered, &run->models, run->opencode.path, run->shared.environment);
+    return is_found ? told : NULL;
 }
 
-/** @implNote The table asks its parts in their order, and ours take every name the others leave. */
 static int open_in(void *context, const terminal_writer *writer, cJSON **refusal) {
     pages_run *run = context;
     run->models.writer = writer;
+    run->offered.writer = writer;
     return shared_pages_open(&run->shared, writer, refusal) &&
-           spisor_program_add_page_part(&run->shared.table, (spisor_program_page_part){"", &run->models.program});
+           spisor_program_add_page_part(&run->shared.table, (spisor_program_page_part){MODELS_PAGE, &run->models.program}) &&
+           spisor_program_add_page_part(&run->shared.table,
+                                        (spisor_program_page_part){OPENCODE_MODELS_PAGE, &run->offered.program});
 }
 
 static void end_run(void *context, int is_signalled) {
     pages_run *run = context;
     shared_pages_close(&run->shared, is_signalled);
     models_page_end(&run->models);
+    opencode_models_page_end(&run->offered);
+    opencode_free_command(&run->opencode);
     spisor_memory_release(run->home);
 }
 
