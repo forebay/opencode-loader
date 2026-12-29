@@ -108,7 +108,8 @@ static void expect_unread(const char *text, const char *said) {
 }
 
 static void what_cannot_be_read_is_told_by_cause_and_place(void) {
-    expect_unread("", SECOND " cannot be read from line 1 on: it is no JSON");
+    expect_unread("", SECOND " cannot be read from line 1 on: it holds no settings in { }");
+    expect_unread("// mine\n", "line 2 on: it holds no settings in { }");
     expect_unread("[]", "line 1 on: it holds no settings in { }");
     expect_unread("{\n  \"a\": 1,\n  \"b\": tru\n}\n", "line 3 on: it is no JSON");
     expect_unread("{\n  \"a\": 1\n  \"b\": 2\n}\n", "line 3 on: it is no JSON");

@@ -55,12 +55,17 @@ static int is_readable(const char *text, json_span span) {
     return value != NULL;
 }
 
+static int begins_an_object(const config_file *file) {
+    size_t start = json_span_skip_space(file->bytes, file->length, 0);
+    return start < file->length && file->bytes[start] == '{';
+}
+
 /** The line of the first setting of file that cannot be read, or of where the text breaks off behind the last that can. */
 static size_t line_of_fault(const config_file *file) {
     json_members walk;
     json_member member;
     size_t start = json_span_skip_space(file->bytes, file->length, 0);
-    if (start >= file->length || file->bytes[start] != '{') {
+    if (!begins_an_object(file)) {
         return line_at(file->bytes, start);
     }
     json_members_start(&walk, file->bytes, file->length, (json_span){start, file->length + 1});
@@ -76,8 +81,8 @@ static int refuse_unread(const config_file *file, json_text_state state, cJSON *
     char what[160];
     const char *cause = state == JSON_TEXT_COMMENT_IS_OPEN      ? "a comment is not closed"
                         : state == JSON_TEXT_COMMENT_IS_UNCLEAR ? "a comment holds a carriage return alone"
-                        : state == JSON_TEXT_READ               ? "it holds no settings in { }"
-                                                                : "it is no JSON";
+                        : begins_an_object(file)                ? "it is no JSON"
+                                                                : "it holds no settings in { }";
     snprintf(what, sizeof what, " cannot be read from line %zu on: %s", line_of_fault(file), cause);
     return state != JSON_TEXT_OUT_OF_MEMORY && refuse_config(file->path, what, MEND, refusal);
 }
