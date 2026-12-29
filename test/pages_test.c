@@ -110,9 +110,9 @@ static void other_words_show_nothing_and_are_not_repeated(void) {
     static const char *const ALONE[] = {NULL};
     host_world world;
     start_installed_world(&world, "words");
-    expect_no_page(&world, NONE, "xterm", 2, "loader takes models, providers, accounts, plugins, or action");
-    expect_no_page(&world, FOREIGN, "xterm", 2, "loader takes models, providers, accounts, plugins, or action");
-    expect_no_page(&world, FURTHER, "xterm", 2, "loader takes models, providers, accounts, plugins, or action");
+    expect_no_page(&world, NONE, "xterm", 2, "loader takes models, sign-ins, providers, accounts, plugins, or action");
+    expect_no_page(&world, FOREIGN, "xterm", 2, "loader takes models, sign-ins, providers, accounts, plugins, or action");
+    expect_no_page(&world, FURTHER, "xterm", 2, "loader takes models, sign-ins, providers, accounts, plugins, or action");
     expect_no_page(&world, HANDED_OVER, "xterm", 1, "cannot start OpenCode yet");
     expect_no_page(&world, ALONE, "xterm", 1, "cannot start OpenCode yet");
     finish_world(&world);
