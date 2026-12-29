@@ -11,6 +11,7 @@
 #include "program/page_table.h"
 #include "spisor/definition.h"
 #include "spisor/json_allocation.h"
+#include "settled_question.h"
 
 /** @file The page `opencode-models` over a stand-in for OpenCode, reached from the page `models`, which sets the model. */
 
@@ -108,6 +109,7 @@ static void start_scene(const char *offered, const char *settings) {
 }
 
 static void end_scene(void) {
+    settle_question(&now.page.list);
     book_end(&now.book);
     opencode_models_page_end(&now.page);
     models_page_end(&now.models);

@@ -185,20 +185,31 @@ static int is_agent(const cJSON *agent) {
     return text_of(agent, "id") != NULL && (model == NULL || cJSON_IsNull(model) || has_model(agent));
 }
 
-/** @implNote A hidden one is OpenCode's own helper, which no user picks. */
-static int add_agent(cJSON *agents, const cJSON *told) {
+/** Adds the model told has of its own to agent, null for none; 0 when memory runs out. */
+static int add_own_model(cJSON *agent, const cJSON *told) {
     const cJSON *model = member(told, "model");
+    const char *parts[] = {text_of(model, "providerID"), "/", text_of(model, "id")};
+    if (!has_model(told)) {
+        return cJSON_AddNullToObject(agent, "model") != NULL;
+    }
+    char *whole_name = spisor_joined_text(parts, 3);
+    int is_added = whole_name != NULL && cJSON_AddStringToObject(agent, "model", whole_name) != NULL;
+    spisor_memory_release(whole_name);
+    return is_added;
+}
+
+/** @implNote A hidden one is OpenCode's own helper, which no user picks, and a subagent is only called by another one. */
+static int add_agent(cJSON *agents, const cJSON *told) {
     const char *name = text_of(told, "name");
-    if (!has_model(told) || cJSON_IsTrue(member(told, "hidden"))) {
+    const char *mode = text_of(told, "mode");
+    if (cJSON_IsTrue(member(told, "hidden"))) {
         return 1;
     }
-    const char *parts[] = {text_of(model, "providerID"), "/", text_of(model, "id")};
-    char *whole_name = spisor_joined_text(parts, 3);
     cJSON *agent = cJSON_CreateObject();
-    int is_whole = whole_name != NULL &&
+    int is_whole = cJSON_AddStringToObject(agent, "id", text_of(told, "id")) != NULL &&
                    cJSON_AddStringToObject(agent, "name", name == NULL ? text_of(told, "id") : name) != NULL &&
-                   cJSON_AddStringToObject(agent, "model", whole_name) != NULL;
-    spisor_memory_release(whole_name);
+                   add_own_model(agent, told) &&
+                   cJSON_AddBoolToObject(agent, "isSelectable", mode == NULL || strcmp(mode, "subagent") != 0) != NULL;
     return add_whole(agents, agent, is_whole);
 }
 
@@ -213,8 +224,8 @@ static const char *const DELETION_WORDS[] = {"session", "delete", NULL};
 static const char *const USAGE_WORDS[] = {"stats", "--days", "7", "--json", NULL};
 static const char *const AGENTS_WORDS[] = {"debug", "agents", NULL};
 
-const spisor_program_question OPENCODE_SERVICE = {SERVICE_WORDS, PATIENCE_MILLISECONDS, read_service, 0};
-const spisor_program_question OPENCODE_SESSIONS = {SESSIONS_WORDS, PATIENCE_MILLISECONDS, read_sessions, 0};
-const spisor_program_question OPENCODE_SESSION_DELETION = {DELETION_WORDS, PATIENCE_MILLISECONDS, read_deletion, 1};
-const spisor_program_question OPENCODE_USAGE = {USAGE_WORDS, PATIENCE_MILLISECONDS, read_usage, 0};
-const spisor_program_question OPENCODE_AGENTS = {AGENTS_WORDS, PATIENCE_MILLISECONDS, read_agents, 0};
+const spisor_program_question OPENCODE_SERVICE = {SERVICE_WORDS, PATIENCE_MILLISECONDS, read_service, 0, 0};
+const spisor_program_question OPENCODE_SESSIONS = {SESSIONS_WORDS, PATIENCE_MILLISECONDS, read_sessions, 0, 1};
+const spisor_program_question OPENCODE_SESSION_DELETION = {DELETION_WORDS, PATIENCE_MILLISECONDS, read_deletion, 1, 1};
+const spisor_program_question OPENCODE_USAGE = {USAGE_WORDS, PATIENCE_MILLISECONDS, read_usage, 0, 1};
+const spisor_program_question OPENCODE_AGENTS = {AGENTS_WORDS, PATIENCE_MILLISECONDS, read_agents, 0, 1};

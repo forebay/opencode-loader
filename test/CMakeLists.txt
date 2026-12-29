@@ -34,11 +34,28 @@ set_target_properties(models_page_test PROPERTIES SPISOR_TEST_ONLY TRUE)
 spisor_strict_warnings(models_page_test)
 add_test(NAME models_page_test COMMAND models_page_test)
 
+add_executable(start_model_test start_model_test.c)
+target_link_libraries(start_model_test PRIVATE opencode_loader_objects opencode_loader_pages spisor_allocator)
+target_include_directories(start_model_test PRIVATE ${spisor_library_SOURCE_DIR}/test)
+spisor_strict_warnings(start_model_test)
+add_test(NAME start_model_test COMMAND start_model_test)
+
 add_executable(start_words_test start_words_test.c)
 target_link_libraries(start_words_test PRIVATE opencode_loader_objects spisor_allocator)
 target_include_directories(start_words_test PRIVATE ${spisor_library_SOURCE_DIR}/test)
 spisor_strict_warnings(start_words_test)
 add_test(NAME start_words_test COMMAND start_words_test)
+
+add_executable(start_page_test start_page_test.c)
+target_link_libraries(start_page_test PRIVATE opencode_loader_objects opencode_loader_pages spisor_allocator_counting)
+target_include_directories(start_page_test PRIVATE ${spisor_library_SOURCE_DIR}/test ${spisor_library_SOURCE_DIR}/src
+    ${spisor_library_SOURCE_DIR}/runtime/test ${spisor_library_SOURCE_DIR}/runtime/src)
+target_compile_definitions(start_page_test PRIVATE SCRATCH_PATH="${CMAKE_CURRENT_BINARY_DIR}/start-page-test"
+    OPENCODE_PATH="$<TARGET_FILE:told_application>")
+add_dependencies(start_page_test told_application)
+set_target_properties(start_page_test PROPERTIES SPISOR_TEST_ONLY TRUE)
+spisor_strict_warnings(start_page_test)
+add_test(NAME start_page_test COMMAND start_page_test)
 
 add_executable(sign_ins_page_test sign_ins_page_test.c)
 target_link_libraries(sign_ins_page_test PRIVATE opencode_loader_objects opencode_loader_pages spisor_allocator_counting)
@@ -87,9 +104,10 @@ function(add_loader_proof name)
         RUNTIME_DECLARATION_PATH="${spisor_library_SOURCE_DIR}/runtime/library.json"
         FOREBAY_LIBRARY_PATH="$<TARGET_FILE:forebay_library>"
         FOREBAY_LIBRARY_NAME="$<TARGET_FILE_NAME:forebay_library>"
-        FOREBAY_LIBRARY_DECLARATION_PATH="${forebay_library_SOURCE_DIR}/library.json")
+        FOREBAY_LIBRARY_DECLARATION_PATH="${forebay_library_SOURCE_DIR}/library.json"
+        TOLD_APPLICATION_PATH="$<TARGET_FILE:told_application>")
     set_tests_properties(${name} PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
-    add_dependencies(${name} opencode-loader weivel_core_shared runtime forebay_library)
+    add_dependencies(${name} opencode-loader weivel_core_shared runtime forebay_library told_application)
 endfunction()
 
 add_loader_proof(register_test)
@@ -100,6 +118,10 @@ add_dependencies(register_test stopped_loader entry_file)
 add_loader_proof(keeper_test)
 target_compile_definitions(keeper_test PRIVATE KEEPING_LOADER_PATH="$<TARGET_FILE:keeping_loader>")
 add_dependencies(keeper_test keeping_loader)
+
+add_loader_proof(start_test)
+target_compile_definitions(start_test PRIVATE KEEPING_LOADER_PATH="$<TARGET_FILE:keeping_loader>")
+add_dependencies(start_test keeping_loader)
 
 add_loader_proof(pages_test)
 target_compile_definitions(pages_test PRIVATE DRAWING_LOADER_PATH="$<TARGET_FILE:drawing_loader>")
