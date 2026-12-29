@@ -59,6 +59,9 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
     include(${opencode_loader_library}/cmake/test_timeouts.cmake)
     spisor_refuse_unbounded_tests("${CMAKE_CURRENT_SOURCE_DIR}")
     add_subdirectory(test)
+    # Visual Studio builds by name only what this folder declares.
+    add_custom_target(test_programs)
+    add_dependencies(test_programs spisor_host stage_bundle spisor_host_bundles typescript_host_bundle runtime_testing entry_file)
 endif()
 
 spisor_refuse_test_only_links("${CMAKE_CURRENT_SOURCE_DIR}")
