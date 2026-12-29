@@ -10,6 +10,7 @@
 #include "register.h"
 #include "spisor/allocation.h"
 #include "start_words.h"
+#include "thread.h"
 #include "version.h"
 
 /** One start: OpenCode at `binary` with `arguments`, for the user whose environment `users` is. */
@@ -125,11 +126,12 @@ static void overlook(void *context) {
 
 /** Waits for the version, or for a stop. */
 static void wait_for_version(const opencode_start *start) {
-    unsigned waited = 0;
+    double silent_until = runtime_clock_milliseconds() + SILENT_MILLISECONDS;
+    int is_told = 0;
     while (!spisor_program_wait_for_asker(start->version, STOP_LOOK_MILLISECONDS) && cli_stop_code() == 0) {
-        waited += STOP_LOOK_MILLISECONDS;
-        if (waited == SILENT_MILLISECONDS) {
+        if (!is_told && runtime_clock_milliseconds() >= silent_until) {
             spisor_program_say_passing(start->program, "OpenCode has not said yet which version it is, still waiting", NULL);
+            is_told = 1;
         }
     }
 }
