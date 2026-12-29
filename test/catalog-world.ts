@@ -7,8 +7,9 @@ import {
   FOREBAY_LIBRARY,
   FOREBAY_LIBRARY_BINARIES,
   LIBRARY_BUNDLES,
-  LOADER_BUNDLE,
+  LOADER_PROGRAM_BUNDLE,
   CONNECTOR_STUB,
+  DRAWING_BUNDLE,
   SIBLINGS,
   SPISOR_HOST,
   STAGE_BUNDLE,
@@ -62,8 +63,17 @@ function stagedProviderStub(stage: string): string {
 }
 
 /** Runs spisor-host with `parameters` in the world's environment, answering the whole run. */
-export function spisorHost(world: World, parameters: string[]): SpawnSyncReturns<string> {
-  return spawnSync(SPISOR_HOST, parameters, { cwd: world.base, env: world.environment, encoding: "utf8", timeout: RUN_TIMEOUT_MILLISECONDS });
+function spisorHost(world: World, parameters: string[]): SpawnSyncReturns<string> {
+  return ran(world, SPISOR_HOST, parameters);
+}
+
+/** Runs the `oc` an install made, as the user types it. */
+export function typedOc(world: World, parameters: string[]): SpawnSyncReturns<string> {
+  return ran(world, join(world.environment.SPISOR_STATE!, "bin", process.platform === "win32" ? "oc.exe" : "oc"), parameters);
+}
+
+function ran(world: World, program: string, parameters: string[]): SpawnSyncReturns<string> {
+  return spawnSync(program, parameters, { cwd: world.base, env: world.environment, encoding: "utf8", timeout: RUN_TIMEOUT_MILLISECONDS });
 }
 
 /** Runs spisor-host, refusing anything but a success. */
@@ -75,7 +85,7 @@ export function checkedSpisorHost(world: World, parameters: string[]): string {
 
 /**
  * Builds a local catalog of the library's spisor-host, runtime, c-host and typescript-host bundles, forebay-library,
- * this loader's bundle, opencode-proxy, connector-stub and the test provider under `settings`, answering its index.
+ * this loader's program, a stand-in for what draws its pages, opencode-proxy, connector-stub and the test provider under `settings`, answering its index.
  */
 export async function builtCatalog(world: World, settings: Record<string, unknown>): Promise<string> {
   const stage = join(world.base, "stage");
@@ -94,11 +104,13 @@ export async function builtCatalog(world: World, settings: Record<string, unknow
     stagedProviderStub(stage),
     ...["spisor-host", "c-host", "typescript-host"].flatMap((host) => ["--host", `${join(LIBRARY_BUNDLES, host)}@${platform}`]),
     "--host",
-    LOADER_BUNDLE,
+    `${LOADER_PROGRAM_BUNDLE}@${platform}`,
     "--library",
     `runtime=${join(LIBRARY_BUNDLES, "runtime")}@${platform}`,
     "--library",
     `forebay-library=${stagedForebayLibrary(stage)}@${platform}`,
+    "--library",
+    `terminal-pages=${DRAWING_BUNDLE}@${platform}`,
     "--out",
     catalog,
   ]);

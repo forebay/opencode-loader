@@ -30,6 +30,12 @@ export const ENTRY_FILE = IS_WINDOWS ? join(BUILD, "test", "Release", "entry-fil
 /** The loader's own bundle, which the build stages from standard.json. */
 export const LOADER_BUNDLE = join(REPOSITORY, "dist", "host");
 
+/** The loader as the program it is. */
+export const LOADER_PROGRAM_BUNDLE = join(BUILD, "bundles", "opencode-loader");
+
+/** A stand-in for the library that draws the pages, without which a catalog offers no loader that has some. */
+export const DRAWING_BUNDLE = join(BUILD, "bundles", "terminal-pages");
+
 export function sharedLibraryName(target: string): string {
   if (IS_WINDOWS) return `${target}.dll`;
   return process.platform === "darwin" ? `lib${target}.dylib` : `lib${target}.so`;
