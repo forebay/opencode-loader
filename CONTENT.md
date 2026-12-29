@@ -47,16 +47,18 @@ program can do all of it, and what gets installed is still the file.
 - `standard.json` is the loader as it gets installed. It says where OpenCode keeps its files, holds the file for its
   plugin folder, and says that it needs `opencode-proxy`.
 - `src/` holds the program, built on the frame that [spisor/library](https://github.com/spisor/library) has for such
-  programs, and `host.json` describes it. An install starts it with `register`. It then finds OpenCode's folder and puts
-  its file there. `oc loader providers`, `oc loader accounts` and `oc loader plugins` show the pages that every loader
-  has, in the terminal, and `oc loader action <plugin> <action>` runs what a plugin offers. `oc loader models` shows the
-  model OpenCode starts with and sets it to one of your providers' models or of those OpenCode offers by itself. It
-  writes `model` in your own `opencode.json` or `opencode.jsonc` and leaves the rest of the file, with your comments, as
-  it is. `oc loader sign-ins` shows where you are signed in with OpenCode and which account of a service it uses, and has
-  it use another one. To sign in to a provider it hands the terminal to `opencode auth login` and comes back once that
-  ended. It asks OpenCode's own commands for all of that and reads no key or token. It cannot start
-  OpenCode yet, and it cannot run the providers that live beside it. Both end with an error that says so, and no build
-  makes a bundle of it unless asked.
+  programs, and `host.json` describes it. An install starts it with `register`. It then finds OpenCode's folder and
+  puts its file there. `oc` alone shows how OpenCode stands: its background service, the last seven days with the cost
+  as OpenCode counts it, your sessions, and the agents that have a model of their own. `oc loader sessions` lists the
+  sessions of this folder and deletes one once you said so. `oc loader providers`, `oc loader accounts` and `oc loader
+  plugins` show the pages that every loader has, and `oc loader action <plugin> <action>` runs what a plugin offers.
+  `oc loader models` shows the model OpenCode starts with and sets it to one of your providers' models or of those
+  OpenCode offers by itself. It writes `model` in your own `opencode.json` or `opencode.jsonc` and leaves the rest of
+  the file, with your comments, as it is. `oc loader sign-ins` shows where you are signed in with OpenCode and which
+  account of a service it uses, and has it use another one. To sign in to a provider it hands the terminal to
+  `opencode auth login` and comes back once that ended. It asks OpenCode's own commands for all of that and reads no
+  key or token. It cannot start OpenCode yet, and it cannot run the providers that live beside it. Both end with an
+  error that says so, and no build makes a bundle of it unless asked.
 - `entry/spisor.js` is that file. What it has to know of the install, the program writes before it as the constant
   `GIVEN`.
 - `scripts/` builds what the tests run and packs `standard.json` into the bundle that gets installed.
