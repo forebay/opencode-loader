@@ -10,6 +10,7 @@
 
 #define LIST_COMMAND OPENCODE_BINARY " auth list"
 #define SWITCH_COMMAND OPENCODE_BINARY " auth switch"
+#define SIGN_OUT_COMMAND OPENCODE_BINARY " auth logout"
 /** OpenCode loads its plugins before it answers, on a slow disk for many seconds. */
 #define PATIENCE_MILLISECONDS 60000
 
@@ -145,24 +146,36 @@ static char *told_failure(const char *output) {
     return NULL;
 }
 
-static cJSON *read_switch(const spisor_program_asked_place *place, const cli_quiet_answer *answer, cJSON **refusal) {
-    (void)place;
+/** True when command, which changes a sign-in, did it; else NULL with *refusal set, or with it NULL when memory runs out. */
+static cJSON *read_change(const cli_quiet_answer *answer, const char *command, cJSON **refusal) {
     if (answer->exit_code == 0) {
         return cJSON_CreateTrue();
     }
     char *told = told_failure(answer->output);
     cli_quiet_answer failed = *answer;
     failed.errors = told == NULL ? answer->errors : told;
-    *refusal = spisor_program_said_failure(&failed, SWITCH_COMMAND);
+    *refusal = spisor_program_said_failure(&failed, command);
     spisor_memory_release(told);
     return NULL;
 }
 
+static cJSON *read_switch(const spisor_program_asked_place *place, const cli_quiet_answer *answer, cJSON **refusal) {
+    (void)place;
+    return read_change(answer, SWITCH_COMMAND, refusal);
+}
+
+static cJSON *read_sign_out(const spisor_program_asked_place *place, const cli_quiet_answer *answer, cJSON **refusal) {
+    (void)place;
+    return read_change(answer, SIGN_OUT_COMMAND, refusal);
+}
+
 static const char *const LIST_WORDS[] = {"auth", "list", "--format", "json", NULL};
 static const char *const SWITCH_WORDS[] = {"auth", "switch", NULL};
+static const char *const SIGN_OUT_WORDS[] = {"auth", "logout", NULL};
 
 const spisor_program_question OPENCODE_SIGN_INS = {LIST_WORDS, PATIENCE_MILLISECONDS, read_sign_ins, 0};
 const spisor_program_question OPENCODE_ACCOUNT_SWITCH = {SWITCH_WORDS, PATIENCE_MILLISECONDS, read_switch, 1};
+const spisor_program_question OPENCODE_SIGN_OUT = {SIGN_OUT_WORDS, PATIENCE_MILLISECONDS, read_sign_out, 1};
 
 int can_name_account(const cJSON *sign_in) {
     return cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(sign_in, "isStored")) &&

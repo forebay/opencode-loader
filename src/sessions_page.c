@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "opencode_answers.h"
+#include "page_reply.h"
 #include "page_change.h"
 #include "session_words.h"
 #include "spisor/allocation.h"
@@ -135,17 +136,8 @@ static int tell_list(sessions_page *page) {
 
 /* The question before one goes. */
 
-static void tell_reply(const terminal_writer *writer, const char *id, const char *label) {
-    static const terminal_key TAKE = {ENTER_KEY, "take this"};
-    terminal_row row = SPISOR_INIT(terminal_row);
-    row.id = id;
-    row.label = label;
-    row.keys = &TAKE;
-    row.key_count = 1;
-    writer->row(writer->context, &row);
-}
-
 static int tell_question(const sessions_page *page) {
+    static const page_reply REPLIES[] = {{KEEP_ROW, "Keep it"}, {DELETE_ROW, "Delete it"}};
     const terminal_writer *writer = page->writer;
     writer->title(writer->context, "Delete a session", "");
     if (page->asked_about == NULL) {
@@ -162,9 +154,7 @@ static int tell_question(const sessions_page *page) {
     writer->text(writer->context, question, TERMINAL_ROLE_TEXT);
     writer->text(writer->context, "OpenCode deletes it for good, with the sessions it started.", TERMINAL_ROLE_WARNING_TEXT);
     writer->text(writer->context, "It may be open in another window, which OpenCode does not say.", TERMINAL_ROLE_WARNING_TEXT);
-    tell_column(writer, "What to do");
-    tell_reply(writer, KEEP_ROW, "Keep it");
-    tell_reply(writer, DELETE_ROW, "Delete it");
+    tell_replies(writer, REPLIES, sizeof REPLIES / sizeof *REPLIES);
     spisor_memory_release(question);
     return 1;
 }
