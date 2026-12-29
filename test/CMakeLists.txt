@@ -10,11 +10,21 @@ add_test(NAME home_test COMMAND home_test)
 
 add_executable(default_model_test default_model_test.c)
 target_link_libraries(default_model_test PRIVATE opencode_loader_objects spisor_allocator_counting)
-target_include_directories(default_model_test PRIVATE ${spisor_library_SOURCE_DIR}/test)
+target_include_directories(default_model_test PRIVATE ${spisor_library_SOURCE_DIR}/test ${spisor_library_SOURCE_DIR}/runtime/test
+    ${spisor_library_SOURCE_DIR}/src ${spisor_library_SOURCE_DIR}/runtime/src)
 target_compile_definitions(default_model_test PRIVATE SCRATCH_PATH="${CMAKE_CURRENT_BINARY_DIR}/default-model-test")
 set_target_properties(default_model_test PROPERTIES SPISOR_TEST_ONLY TRUE)
 spisor_strict_warnings(default_model_test)
 add_test(NAME default_model_test COMMAND default_model_test)
+
+add_executable(opencode_config_test opencode_config_test.c)
+target_link_libraries(opencode_config_test PRIVATE opencode_loader_objects spisor_allocator_counting)
+target_include_directories(opencode_config_test PRIVATE ${spisor_library_SOURCE_DIR}/test
+    ${spisor_library_SOURCE_DIR}/runtime/test ${spisor_library_SOURCE_DIR}/src ${spisor_library_SOURCE_DIR}/runtime/src)
+target_compile_definitions(opencode_config_test PRIVATE SCRATCH_PATH="${CMAKE_CURRENT_BINARY_DIR}/opencode-config-test")
+set_target_properties(opencode_config_test PROPERTIES SPISOR_TEST_ONLY TRUE)
+spisor_strict_warnings(opencode_config_test)
+add_test(NAME opencode_config_test COMMAND opencode_config_test)
 
 add_executable(models_page_test models_page_test.c)
 target_link_libraries(models_page_test PRIVATE opencode_loader_objects opencode_loader_pages spisor_allocator_counting)
