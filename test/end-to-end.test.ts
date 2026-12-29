@@ -21,7 +21,7 @@ import { OWN_ANSWER, OWN_MODEL, ownProvider, type OwnProvider } from "../sibling
 import { leakedFiles, realOpencodeFiles } from "../siblings/opencode-proxy/test/fixtures/real-home.js";
 import { builtCatalog, checkedSpisorHost, typedOc, type World } from "./catalog-world.js";
 import { endToEndRoot, liesUnderOnWindows } from "./end-to-end-gate.js";
-import { homeWithEntry, layerProcess, liveRuns, LOADER, recordRunHere, replacedInProcessEntry, runRecords, setLoaderSetting, changedBound, storeModelMap, type Home } from "./home.js";
+import { FRONT_DOOR, frontDoorRecords, homeWithEntry, layerProcess, liveRuns, LOADER, programProcesses, recordRunHere, replacedInProcessEntry, runRecords, setLoaderSetting, changedBound, storeModelMap, type Home } from "./home.js";
 import { bundledProvider, MODEL, MODEL_REFERENCE, PROVIDER, providerManifest, SERVED } from "./provider.js";
 import { openedTerminal, recentIn, type Terminal } from "./terminal.js";
 import { APP_PROMPTS, desktopApp } from "./desktop-app.js";
@@ -570,10 +570,10 @@ describe.runIf(ROOT !== undefined).each(OPENCODE_VERSIONS.slice(-1))("opencode-l
     }
   }, SETUP_TIMEOUT_MILLISECONDS);
 
-  it("puts its entry into OpenCode's plugins folder and enables opencode-proxy alone", () => {
+  it("puts its entry into OpenCode's plugins folder and enables no plugin nobody chose", () => {
     const report = installed();
 
-    expect(report.enabled).toEqual(["opencode-proxy"]);
+    expect(report.enabled).toEqual([]);
     expect(report.loaders.find((loader) => loader.id === LOADER)?.commands).toEqual(["oc", "ocl", "opencode-loader"]);
     expect(readdirSync(join(configDirectory, "plugins"))).toEqual([`spisor-${LOADER}.js`]);
     expect(userPathEntriesUnder(world.base)).toEqual(IS_WINDOWS ? [join(world.environment.SPISOR_STATE!, "bin")] : []);
@@ -656,9 +656,9 @@ describe.runIf(ROOT !== undefined).each(OPENCODE_VERSIONS.slice(-1))("opencode-l
     const isServed = async (): Promise<boolean> => (await asked()).stdout.includes(C_SERVED);
     const provider = (): number => layerProcess(state, "c")!;
 
-    /** The process that looks after the provider, by the record a running spisor-host keeps of itself. */
+    /** The process that looks after the provider, by the record the loader's program keeps of itself. */
     function keeper(): number | undefined {
-      return runningOf(readdirSync(join(state, "bundles", "runs", "spisor-host")).map((record) => Number.parseInt(record, 10))).at(0);
+      return runningOf(programProcesses(state, [FRONT_DOOR, C_PROVIDER])).at(0);
     }
 
     /** Has the provider take `milliseconds` for each answer it begins from now on. */
@@ -704,7 +704,7 @@ describe.runIf(ROOT !== undefined).each(OPENCODE_VERSIONS.slice(-1))("opencode-l
     it("answers a running request whole when what looks after it is killed, and only then has another host take over", async () => {
       const accounts = (): string => readFileSync(join(providerFolder, "accounts.json"), "utf8");
       const accountsBefore = accounts();
-      const hostsBefore = runRecords(state);
+      const hostsBefore = frontDoorRecords(state);
       const killed = keeper()!;
       let isAnswered = false;
       answersTake(LONG_ANSWER_MILLISECONDS);
@@ -718,10 +718,10 @@ describe.runIf(ROOT !== undefined).each(OPENCODE_VERSIONS.slice(-1))("opencode-l
 
       expect(other.stdout, other.stderr).toContain(C_SERVED);
       expect(isAnswered).toBe(false);
-      expect(runRecords(state)).toEqual(hostsBefore);
+      expect(frontDoorRecords(state)).toEqual(hostsBefore);
       const { stdout, stderr } = await long;
       expect(stdout, stderr).toContain(C_SERVED);
-      await expect.poll(() => runRecords(state).filter((record) => !hostsBefore.includes(record)), { timeout: REPAIR_BOUND_MILLISECONDS }).toHaveLength(1);
+      await expect.poll(() => frontDoorRecords(state).filter((record) => !hostsBefore.includes(record)), { timeout: REPAIR_BOUND_MILLISECONDS }).toHaveLength(1);
       await expect.poll(isServed, { timeout: REPAIR_BOUND_MILLISECONDS }).toBe(true);
     }, TEST_TIMEOUT_MILLISECONDS);
 
