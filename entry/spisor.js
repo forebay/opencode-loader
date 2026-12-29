@@ -568,8 +568,9 @@ async function relisted(folder, context) {
 }
 
 /**
- * The context the front door is set up with: its provider and its answers go through this entry's own registrations. One
- * of a host that another replaced meanwhile registers nothing and takes nothing back that is not its own.
+ * The context the front door is set up with: its provider, its answers and its look at the configured model go through this
+ * entry's own registrations. One of a host that another replaced meanwhile registers nothing and takes nothing back that
+ * is not its own.
  */
 function frontDoorContext(folder, context) {
   const { held } = folder;
@@ -589,7 +590,14 @@ function frontDoorContext(folder, context) {
     },
     session: { hook: async (_name, answer) => taken("answer", answer), get: (question) => context.session.get(question) },
     event: context.event,
-    model: context.model,
+    model: {
+      transform: async (look) => {
+        const registration = taken("look", look);
+        await followedConfigured(folder, context);
+        looked(folder);
+        return registration;
+      },
+    },
   };
 }
 
@@ -629,7 +637,7 @@ async function served(folder, context) {
 /** Serves the folder through the host `held`, from its start on. */
 function serve(folder, held) {
   clearTimeout(folder.settling);
-  Object.assign(folder, { held, frontDoor: undefined, transform: undefined, answer: undefined, refused: undefined, settled: false });
+  Object.assign(folder, { held, frontDoor: undefined, transform: undefined, answer: undefined, look: undefined, refused: undefined, settled: false });
   folder.served = served(folder, folder.context);
 }
 
@@ -740,21 +748,33 @@ async function hooked(folder, context, providerID) {
   folder.registrations.push(await context.session.hook("http.request", asked, { providerID }));
 }
 
+/** Tells the front door that serves the folder which model OpenCode is configured for. */
+function looked(folder) {
+  const { look, configured } = folder;
+  look?.({ default: { get: () => configured && { providerID: configured.providerID, modelID: configured.id } } });
+}
+
 /**
- * The model OpenCode is configured for, asked once every plugin is loaded.
+ * Follows the model OpenCode is configured for, as long as the folder is loaded.
  *
  * @implNote OpenCode builds its whole model list anew for each transform registered or disposed, so one registered for
  * each question holds up its event loop. One that stays is run whenever that list is built, so also when the user
  * configures another model, before OpenCode takes another prompt.
  */
-async function configuredModel(folder, context) {
+function followedConfigured(folder, context) {
   folder.configuring ??= context.model
     .transform((editor) => {
       const configured = editor.default.get();
       folder.configured = configured === undefined ? undefined : { providerID: configured.providerID, id: configured.modelID };
+      looked(folder);
     })
     .then((registration) => (folder.unloaded ? registration.dispose() : void folder.registrations.push(registration)));
-  await folder.configuring;
+  return folder.configuring;
+}
+
+/** The model OpenCode is configured for, asked once every plugin is loaded. */
+async function configuredModel(folder, context) {
+  await followedConfigured(folder, context);
   return folder.configured;
 }
 
