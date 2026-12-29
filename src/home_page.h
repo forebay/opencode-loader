@@ -24,6 +24,10 @@ typedef struct home_page {
     /** OpenCode's folder. */
     const char *home;
     page_question questions[HOME_QUESTION_COUNT];
+    /** Whether another page has OpenCode change something, NULL for never; once it no longer does all is asked anew. */
+    int (*is_changing)(void *context);
+    void *changing;
+    int was_changing;
     /** Whether the service was asked for once more after a command that starts it. */
     int is_service_told_anew;
 } home_page;

@@ -4,6 +4,7 @@
 
 #include "cli/refusal.h"
 #include "opencode.h"
+#include "page_change.h"
 #include "program/command_answer.h"
 #include "spisor/allocation.h"
 
@@ -50,13 +51,31 @@ static int add_sign_in(cJSON *sign_ins, const cJSON *service, const cJSON *conne
     return 0;
 }
 
+/** Whether account of the service called id is among sign_ins. */
+static int has_account(const cJSON *sign_ins, const char *id, const char *account) {
+    const cJSON *sign_in;
+    cJSON_ArrayForEach(sign_in, sign_ins) {
+        const char *known = text_of(sign_in, "account");
+        if (known != NULL && strcmp(known, account) == 0 && strcmp(text_of(sign_in, "service"), id) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/** Whether connection of service is to be told: one this can tell, and an account once, however often it is told. */
+static int is_told(const cJSON *sign_ins, const cJSON *service, const cJSON *connection) {
+    return is_known(connection) &&
+           !(is_stored(connection) && has_account(sign_ins, text_of(service, "id"), text_of(connection, "id")));
+}
+
 static int add_service(cJSON *sign_ins, const cJSON *service) {
     const cJSON *connections = cJSON_GetObjectItemCaseSensitive(service, "connections");
     const cJSON *connection;
     int is_whole = 1;
     cJSON_ArrayForEach(connection, connections) {
         int is_used = connection == connections->child;
-        is_whole = is_whole && (!is_known(connection) || add_sign_in(sign_ins, service, connection, is_used));
+        is_whole = is_whole && (!is_told(sign_ins, service, connection) || add_sign_in(sign_ins, service, connection, is_used));
     }
     return is_whole;
 }
@@ -144,6 +163,11 @@ static const char *const SWITCH_WORDS[] = {"auth", "switch", NULL};
 
 const spisor_program_question OPENCODE_SIGN_INS = {LIST_WORDS, PATIENCE_MILLISECONDS, read_sign_ins, 0};
 const spisor_program_question OPENCODE_ACCOUNT_SWITCH = {SWITCH_WORDS, PATIENCE_MILLISECONDS, read_switch, 1};
+
+int can_name_account(const cJSON *sign_in) {
+    return cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(sign_in, "isStored")) &&
+           page_change_can_name(text_of(sign_in, "service")) && page_change_can_name(text_of(sign_in, "account"));
+}
 
 cJSON *sign_in_words(const cJSON *sign_in) {
     const char *words[] = {text_of(sign_in, "service"), text_of(sign_in, "account")};

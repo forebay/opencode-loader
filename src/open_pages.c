@@ -14,6 +14,9 @@
 #include "sign_ins_page.h"
 #include "spisor/allocation.h"
 
+/** How long a change that runs may still take once the pages are closed. */
+#define CHANGE_PATIENCE_MILLISECONDS 60000
+
 /** One time the pages are open: those every loader has, and `oc`'s own. */
 typedef struct pages_run {
     shared_pages shared;
@@ -25,6 +28,11 @@ typedef struct pages_run {
     opencode_command opencode;
     char *home;
 } pages_run;
+
+static int is_changing(void *context) {
+    const pages_run *run = context;
+    return sessions_page_is_changing(&run->sessions) || sign_ins_page_is_changing(&run->sign_ins);
+}
 
 static const terminal_program *prepare(void *context, cJSON **refusal) {
     pages_run *run = context;
@@ -42,6 +50,8 @@ static const terminal_program *prepare(void *context, cJSON **refusal) {
     sign_ins_page_start(&run->sign_ins, run->opencode.path, run->shared.environment);
     sessions_page_start(&run->sessions, run->opencode.path, run->shared.environment);
     home_page_start(&run->start, run->opencode.path, run->shared.environment, run->home);
+    run->start.is_changing = is_changing;
+    run->start.changing = run;
     return is_found ? told : NULL;
 }
 
@@ -63,11 +73,12 @@ static int open_in(void *context, const terminal_writer *writer, cJSON **refusal
 
 static void end_run(void *context, int is_signalled) {
     pages_run *run = context;
+    unsigned patience = is_signalled ? 0 : CHANGE_PATIENCE_MILLISECONDS;
     shared_pages_close(&run->shared, is_signalled);
     models_page_end(&run->models);
     opencode_models_page_end(&run->offered);
-    sign_ins_page_end(&run->sign_ins);
-    sessions_page_end(&run->sessions);
+    sign_ins_page_end(&run->sign_ins, patience);
+    sessions_page_end(&run->sessions, patience);
     home_page_end(&run->start);
     opencode_free_command(&run->opencode);
     spisor_memory_release(run->home);
