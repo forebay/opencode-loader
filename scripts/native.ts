@@ -3,9 +3,6 @@ import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { BUILD, FOREBAY_LIBRARY, LIBRARY, LIBRARY_BINARIES, CONNECTOR_STUB, REPOSITORY, RUNTIME_TESTING, SIBLINGS, sharedLibraryName } from "./library-build.ts";
 
-/** What the tests run: the library's host, stager, bundles and runtime-testing, and the program that writes the entry. */
-const OWN_TARGETS = ["spisor_host", "stage_bundle", "spisor_host_bundles", "typescript_host_bundle", "runtime_testing", "entry_file"];
-
 function cmake(cmakeArguments: readonly string[]): void {
   execFileSync("cmake", cmakeArguments, { stdio: "inherit" });
 }
@@ -41,7 +38,7 @@ function requireOneCommitOfEach(): void {
 }
 
 requireOneCommitOfEach();
-built(REPOSITORY, BUILD, OWN_TARGETS, [`-DSPISOR_WEIVEL_TYPESCRIPT_DIR=${join(SIBLINGS, "typescript")}`]);
+built(REPOSITORY, BUILD, ["test_programs"], [`-DSPISOR_WEIVEL_TYPESCRIPT_DIR=${join(SIBLINGS, "typescript")}`]);
 built(FOREBAY_LIBRARY, join(FOREBAY_LIBRARY, "build"), ["forebay_library"]);
 built(CONNECTOR_STUB, join(CONNECTOR_STUB, "build"), ["connector_stub"]);
 placedRuntimeTesting();
