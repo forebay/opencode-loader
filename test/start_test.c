@@ -25,8 +25,15 @@ static void start_installed_world(host_world *world, const char *label) {
     tell(world, "opens", "");
 }
 
-/** Begins `oc` with the NULL-ended words, note, NULL for none, being that of a launch around it. */
-static void type_words(host_world *world, program *run, const char *const *words, const char *note) {
+typedef struct given_variable {
+    const char *name;
+    const char *value;
+} given_variable;
+
+static const given_variable NOTHING_MORE[] = {{NULL, NULL}};
+
+/** Begins `oc` with the NULL-ended words and beside the world's variables those given, which a NULL name ends. */
+static void type_words(host_world *world, program *run, const char *const *words, const given_variable *given) {
     const char *arguments[MOST_WORDS + 3] = {LOADER, "open"};
     char label[32];
     for (size_t index = 0; index < MOST_WORDS && words[index] != NULL; index++) {
@@ -38,8 +45,9 @@ static void type_words(host_world *world, program *run, const char *const *words
     cJSON *list = strings_of(arguments);
     cJSON *environment = world_environment(world);
     cJSON_AddStringToObject(environment, "TOLD_APPLICATION_FOLDER", world->signals);
-    if (note != NULL) {
-        cJSON_AddStringToObject(environment, "SPISOR_LAUNCH", note);
+    for (; given->name != NULL; given++) {
+        cJSON_DeleteItemFromObjectCaseSensitive(environment, given->name);
+        cJSON_AddStringToObject(environment, given->name, given->value);
     }
     program_start(run, starter, list, environment, world->base.root, 1);
     cJSON_Delete(environment);
@@ -59,18 +67,30 @@ static void expect_in(const char *folder, const char *name, const char *expected
     spisor_memory_release(text);
 }
 
+/** Expects OpenCode to have been called as expected, beside being asked for its version. */
+static void expect_calls(const host_world *world, const char *expected, const char *label) {
+    static const char ASKED[] = "--version\n";
+    char *calls = text_in(world->signals, "calls");
+    char *asked = calls == NULL ? NULL : strstr(calls, ASKED);
+    if (asked != NULL) {
+        memmove(asked, asked + strlen(ASKED), strlen(asked + strlen(ASKED)) + 1);
+    }
+    check_text(calls == NULL ? "" : calls, expected, label);
+    spisor_memory_release(calls);
+}
+
 /** Expects `oc` with words to end with code, to have started OpenCode as called and to have asked asked of the layers. */
 static void expect_start(host_world *world, const char *const *words, int code, const char *called, const char *asked) {
     program run;
     forget_in(world->signals, "calls");
     forget_in(world->base.state, "stand-in/asked");
-    type_words(world, &run, words, NULL);
+    type_words(world, &run, words, NOTHING_MORE);
     int answered = program_finish(&run, 60000);
     if (answered != code) {
         fprintf(stderr, "%s: it answered %d, expected %d: %s\n", called, answered, code, run.err);
         check_failures++;
     }
-    expect_in(world->signals, "calls", called, called);
+    expect_calls(world, called, called);
     if (asked != NULL) {
         expect_in(world->base.state, "stand-in/asked", asked, called);
     }
@@ -78,17 +98,21 @@ static void expect_start(host_world *world, const char *const *words, int code, 
 }
 
 /** Expects `oc .` to start nothing and to say said and how OpenCode starts without the providers. */
-static void expect_no_start(host_world *world, const char *said) {
+static void expect_no_start_with(host_world *world, const given_variable *given, const char *said) {
     static const char *const WORDS[] = {".", NULL};
     program run;
     forget_in(world->signals, "calls");
-    type_words(world, &run, WORDS, NULL);
+    type_words(world, &run, WORDS, given);
     CHECK(program_finish(&run, 60000) == 1);
     expect_contains(run.err, said, "why nothing started");
     expect_contains(run.err, "OpenCode was not started", said);
     expect_contains(run.err, WITHOUT, said);
-    expect_in(world->signals, "calls", "", said);
+    expect_calls(world, "", said);
     program_free(&run);
+}
+
+static void expect_no_start(host_world *world, const char *said) {
+    expect_no_start_with(world, NOTHING_MORE, said);
 }
 
 static void what_was_typed_reaches_opencode(void) {
@@ -96,6 +120,7 @@ static void what_was_typed_reaches_opencode(void) {
     static const char *const RUN[] = {"run", "plant a \"tree\"", NULL};
     static const char *const THEIRS[] = {"--server", "http://localhost:1", NULL};
     static const char *const LIST[] = {"auth", "list", NULL};
+    static const char *const UPDATE[] = {"update", NULL};
     host_world world;
     start_installed_world(&world, "typed");
     expect_start(&world, FOLDER, 0, "--standalone .\n", NULL);
@@ -103,6 +128,7 @@ static void what_was_typed_reaches_opencode(void) {
     expect_start(&world, RUN, 7, "run --standalone plant a \"tree\"\n", NULL);
     expect_start(&world, THEIRS, 0, "--server http://localhost:1\n", "");
     expect_start(&world, LIST, 0, "auth list\n", "");
+    expect_start(&world, UPDATE, 0, "update\n", "");
     finish_world(&world);
 }
 
@@ -120,7 +146,7 @@ static void the_providers_stay_while_opencode_runs(void) {
     program run;
     start_installed_world(&world, "held");
     write_in(world.signals, "standalone.hang", "");
-    type_words(&world, &run, WORDS, NULL);
+    type_words(&world, &run, WORDS, NOTHING_MORE);
     wait_for(world.signals, "standalone.started");
     char *asked = text_in(world.base.state, "stand-in/asked");
     CHECK(asked != NULL && strncmp(asked, "opened for a start\nheld for ", strlen("opened for a start\nheld for ")) == 0);
@@ -165,16 +191,83 @@ static void an_entry_that_is_gone_is_written_again(void) {
     finish_world(&world);
 }
 
+/** OpenCode never knew the variable, so an entry in the folder it names would be read by nobody. */
+static void a_variable_opencode_does_not_know_moves_no_entry(void) {
+    static const char *const WORDS[] = {".", NULL};
+    host_world world;
+    program run;
+    start_installed_world(&world, "unknown");
+    char *before = text_in(world.base.user, ENTRY);
+    char *folder = runtime_joined(world.base.root, "hub");
+    forget_in(world.base.user, ENTRY);
+    type_words(&world, &run, WORDS, (const given_variable[]){{"HUB_OPENCODE_DIR", folder}, {NULL, NULL}});
+    CHECK(program_finish(&run, 60000) == 0);
+    expect_in(world.base.user, ENTRY, before, "the entry where OpenCode reads it");
+    CHECK(!exists_in(folder, "plugins"));
+    program_free(&run);
+    spisor_memory_release(folder);
+    spisor_memory_release(before);
+    finish_world(&world);
+}
+
+/** The note of a launch around this one, which set the folder of OpenCode to folder; freed. */
+static char *note_of_folder(const char *folder) {
+    cJSON *note = cJSON_CreateObject();
+    cJSON *changed = cJSON_AddObjectToObject(note, "changed");
+    cJSON_AddStringToObject(cJSON_AddObjectToObject(changed, "OPENCODE_CONFIG_DIR"), "set", folder);
+    cJSON_AddStringToObject(note, "loader", "quill-loader");
+    char *printed = cJSON_PrintUnformatted(note);
+    char *text = copy_text(printed);
+    cJSON_free(printed);
+    cJSON_Delete(note);
+    return text;
+}
+
+static void where_opencode_would_read_another_folder_nothing_starts(void) {
+    host_world world;
+    start_installed_world(&world, "elsewhere");
+    char *folder = runtime_joined(world.base.root, "outer");
+    char *note = note_of_folder(folder);
+    forget_in(world.base.user, ENTRY);
+    expect_no_start_with(&world, (const given_variable[]){{"OPENCODE_CONFIG_DIR", folder}, {"SPISOR_LAUNCH", note}, {NULL, NULL}},
+                         "OpenCode reads its plugins from ");
+    expect_no_start_with(&world, (const given_variable[]){{"OPENCODE_CONFIG_DIR", ""}, {NULL, NULL}}, "OPENCODE_CONFIG_DIR");
+    spisor_memory_release(note);
+    spisor_memory_release(folder);
+    finish_world(&world);
+}
+
+static void an_opencode_that_is_too_old_is_named_and_not_started(void) {
+    static const char *const WORDS[] = {".", NULL};
+    static const char *const UPDATE[] = {"update", NULL};
+    static const char *const FIT[] = {"opencode v2.5.1\n", "2.10.0\n", "3.0.0\n", "0.0.0-dev-202612\n", "local\n"};
+    static const char *const OLD[] = {"1.19.6\n", "opencode v2.5.0\n", "2.4.11\n"};
+    static const char *const NAMED[] = {"OpenCode 1.19.6 is too old", "OpenCode 2.5.0 is too old", "OpenCode 2.4.11 is too old"};
+    host_world world;
+    start_installed_world(&world, "old");
+    for (size_t index = 0; index < sizeof OLD / sizeof *OLD; index++) {
+        write_in(world.signals, "version.out", OLD[index]);
+        expect_no_start(&world, NAMED[index]);
+        expect_no_start(&world, "2.5.1");
+    }
+    expect_start(&world, UPDATE, 0, "update\n", "");
+    for (size_t index = 0; index < sizeof FIT / sizeof *FIT; index++) {
+        write_in(world.signals, "version.out", FIT[index]);
+        expect_start(&world, WORDS, 0, "--standalone .\n", NULL);
+    }
+    finish_world(&world);
+}
+
 static void a_front_door_that_is_switched_off_is_told_and_opencode_starts(void) {
     static const char *const WORDS[] = {".", NULL};
     host_world world;
     program run;
     start_installed_world(&world, "off");
     tell(&world, "front-door", "off");
-    type_words(&world, &run, WORDS, NULL);
+    type_words(&world, &run, WORDS, NOTHING_MORE);
     CHECK(program_finish(&run, 60000) == 0);
     expect_contains(run.err, "OpenCode starts with its own providers alone", "a front door that is off");
-    expect_in(world.signals, "calls", "--standalone .\n", "a front door that is off");
+    expect_calls(&world, "--standalone .\n", "a front door that is off");
     program_free(&run);
     finish_world(&world);
 }
@@ -185,7 +278,7 @@ static void a_refusal_repeats_nothing_that_was_typed(void) {
     program run;
     start_installed_world(&world, "secret");
     tell(&world, "opens", "refuse");
-    type_words(&world, &run, WORDS, NULL);
+    type_words(&world, &run, WORDS, NOTHING_MORE);
     CHECK(program_finish(&run, 60000) == 1);
     CHECK(strstr(run.err, NOT_A_KEY) == NULL && strstr(run.out, NOT_A_KEY) == NULL);
     program_free(&run);
@@ -198,7 +291,7 @@ static void a_note_that_cannot_be_read_is_told(void) {
     host_world world;
     program run;
     start_installed_world(&world, "note");
-    type_words(&world, &run, WORDS, "no note");
+    type_words(&world, &run, WORDS, (const given_variable[]){{"SPISOR_LAUNCH", "no note"}, {NULL, NULL}});
     CHECK(program_finish(&run, 60000) == 0);
     expect_contains(run.err, "cannot be read", "a note that is none");
     program_free(&run);
@@ -210,6 +303,9 @@ int main(void) {
     the_providers_stay_while_opencode_runs();
     where_the_providers_cannot_be_there_nothing_starts();
     an_entry_that_is_gone_is_written_again();
+    a_variable_opencode_does_not_know_moves_no_entry();
+    where_opencode_would_read_another_folder_nothing_starts();
+    an_opencode_that_is_too_old_is_named_and_not_started();
     a_front_door_that_is_switched_off_is_told_and_opencode_starts();
     a_refusal_repeats_nothing_that_was_typed();
     a_note_that_cannot_be_read_is_told();
