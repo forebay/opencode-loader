@@ -19,7 +19,7 @@ import {
 } from "../siblings/opencode-proxy/test/fixtures/opencode-cli.js";
 import { OWN_ANSWER, OWN_MODEL, ownProvider, type OwnProvider } from "../siblings/opencode-proxy/test/fixtures/own-provider.js";
 import { leakedFiles, realOpencodeFiles } from "../siblings/opencode-proxy/test/fixtures/real-home.js";
-import { builtCatalog, checkedSpisorHost, spisorHost, type World } from "./catalog-world.js";
+import { builtCatalog, checkedSpisorHost, typedOc, type World } from "./catalog-world.js";
 import { endToEndRoot, liesUnderOnWindows } from "./end-to-end-gate.js";
 import { homeWithEntry, layerProcess, liveRuns, LOADER, recordRunHere, replacedInProcessEntry, runRecords, setLoaderSetting, changedBound, storeModelMap, type Home } from "./home.js";
 import { bundledProvider, MODEL, MODEL_REFERENCE, PROVIDER, providerManifest, SERVED } from "./provider.js";
@@ -516,7 +516,7 @@ interface InstallReport {
   loaders: Array<{ id: string; commands: string[] }>;
 }
 
-describe.runIf(ROOT !== undefined).each(OPENCODE_VERSIONS.slice(-1))("opencode-loader installed from a catalog, launching OpenCode %s", (version) => {
+describe.runIf(ROOT !== undefined).each(OPENCODE_VERSIONS.slice(-1))("opencode-loader installed from a catalog, whose oc starts OpenCode %s", (version) => {
   let world: World;
   let catalog: string;
   let configDirectory: string;
@@ -540,6 +540,18 @@ describe.runIf(ROOT !== undefined).each(OPENCODE_VERSIONS.slice(-1))("opencode-l
     };
   }
 
+  /** Installs the loader, which the user chooses, with `plugins`. */
+  function installed(...plugins: string[]): InstallReport {
+    const chosen = plugins.flatMap((plugin) => ["--plugin", plugin]);
+    return JSON.parse(checkedSpisorHost(world, ["install", "--catalog", catalog, "--host", LOADER, ...chosen])) as InstallReport;
+  }
+
+  /** The world with `changes` in its environment, one of undefined taken out. */
+  function worldWith(changes: Readonly<Record<string, string | undefined>>): World {
+    const environment = Object.fromEntries(Object.entries({ ...world.environment, ...changes }).filter((entry): entry is [string, string] => entry[1] !== undefined));
+    return { base: world.base, environment };
+  }
+
   beforeAll(async () => {
     const base = realpathSync(mkdtempSync(join(ROOT!, "loader-end-to-end-")));
     if (IS_WINDOWS && !liesUnderOnWindows(base, process.env.RUNNER_TEMP!)) throw new Error(`the temp base ${base} lies outside RUNNER_TEMP`);
@@ -559,7 +571,7 @@ describe.runIf(ROOT !== undefined).each(OPENCODE_VERSIONS.slice(-1))("opencode-l
   }, SETUP_TIMEOUT_MILLISECONDS);
 
   it("puts its entry into OpenCode's plugins folder and enables opencode-proxy alone", () => {
-    const report = JSON.parse(checkedSpisorHost(world, ["install", "--catalog", catalog])) as InstallReport;
+    const report = installed();
 
     expect(report.enabled).toEqual(["opencode-proxy"]);
     expect(report.loaders.find((loader) => loader.id === LOADER)?.commands).toEqual(["oc", "ocl", "opencode-loader"]);
@@ -568,11 +580,11 @@ describe.runIf(ROOT !== undefined).each(OPENCODE_VERSIONS.slice(-1))("opencode-l
   }, TEST_TIMEOUT_MILLISECONDS);
 
   it("serves a request through the provider it was given, and leaves no OpenCode and no layer running", async () => {
-    checkedSpisorHost(world, ["install", "--catalog", catalog, "--plugin", PROVIDER]);
+    installed(PROVIDER);
 
     const state = world.environment.SPISOR_STATE!;
     const launched = async (): Promise<void> => {
-      const run = spisorHost(world, ["launch", LOADER, "--standalone", ...ASKED]);
+      const run = typedOc(world, ASKED);
       expect(run.stdout, run.stderr).toContain(SERVED);
       expect(run.status).toBe(0);
       await expectNothingLeft(version, world.base);
@@ -585,6 +597,42 @@ describe.runIf(ROOT !== undefined).each(OPENCODE_VERSIONS.slice(-1))("opencode-l
     expect(runRecords(state)).toEqual([]);
   }, TEST_TIMEOUT_MILLISECONDS);
 
+  it.each([
+    ["OPENCODE_CONFIG_DIR", (folder: string) => ({ OPENCODE_CONFIG_DIR: folder }), []],
+    ["XDG_CONFIG_HOME", (folder: string) => ({ OPENCODE_CONFIG_DIR: undefined, XDG_CONFIG_HOME: folder }), ["opencode"]],
+    ["the user's home", (folder: string) => ({ OPENCODE_CONFIG_DIR: undefined, XDG_CONFIG_HOME: undefined, HOME: folder, USERPROFILE: folder }), [".config", "opencode"]],
+  ] as const)("serves a request where %s names OpenCode's folder", async (name, changes, below) => {
+    installed(PROVIDER);
+    const folder = join(world.base, "folders", name.replaceAll(/\W/g, "-"));
+    mkdirSync(folder, { recursive: true });
+
+    const run = typedOc(worldWith(changes(folder)), ASKED);
+
+    expect(run.stdout, run.stderr).toContain(SERVED);
+    expect(readdirSync(join(folder, ...below, "plugins"))).toEqual([`spisor-${LOADER}.js`]);
+    await expectNothingLeft(version, world.base);
+  }, TEST_TIMEOUT_MILLISECONDS);
+
+  it("starts nothing where OpenCode would read no entry", async () => {
+    installed(PROVIDER);
+
+    const run = typedOc(worldWith({ OPENCODE_CONFIG_DIR: "" }), ASKED);
+
+    expect(run.stderr).toContain("OPENCODE_CONFIG_DIR is set to nothing");
+    expect(run.stdout).toBe("");
+    expect(run.status).toBe(1);
+    await expectNothingLeft(version, world.base);
+  }, TEST_TIMEOUT_MILLISECONDS);
+
+  it.each(["upgrade", "update"])("hands `oc %s` to OpenCode, which has that version already", (word) => {
+    installed(PROVIDER);
+
+    const run = typedOc(world, [word, "--method", "npm", version]);
+
+    expect(`${run.stdout}${run.stderr}`).toContain(`${version} is already installed`);
+    expect(run.status).toBe(0);
+  }, TEST_TIMEOUT_MILLISECONDS);
+
   describe("with a provider written in C", () => {
     let server: OpencodeServer;
     let state: string;
@@ -592,8 +640,9 @@ describe.runIf(ROOT !== undefined).each(OPENCODE_VERSIONS.slice(-1))("opencode-l
     let providerFolder: string;
 
     beforeAll(async () => {
-      checkedSpisorHost(world, ["install", "--catalog", catalog, "--plugin", C_PROVIDER]);
-      checkedSpisorHost(world, ["action", LOADER, C_PROVIDER, "login"]);
+      installed(C_PROVIDER);
+      const signedIn = typedOc(world, ["loader", "action", C_PROVIDER, "login"]);
+      expect(signedIn.status, signedIn.stderr).toBe(0);
       state = world.environment.SPISOR_STATE!;
       project = join(world.base, "project");
       providerFolder = join(world.environment.SPISOR_HOME!, "plugins", C_PROVIDER);
