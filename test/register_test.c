@@ -467,7 +467,7 @@ static void a_link_at_the_entry_is_not_written_through(void) {
 }
 
 static void a_relative_folder_is_refused_by_the_install(void) {
-    static const char *const VARIABLES[] = {"HUB_OPENCODE_DIR", "OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME"};
+    static const char *const VARIABLES[] = {"OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME"};
     for (size_t index = 0; index < sizeof VARIABLES / sizeof *VARIABLES; index++) {
         char label[32];
         host_world world;

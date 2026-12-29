@@ -42,6 +42,8 @@ int main(void) {
     expect(WORDS("auth", "list", "--server", "example.com"), START_NO_SESSION, 0);
     expect(WORDS("--session"), START_IN_THE_SERVICE, 0);
     expect(WORDS("--version"), START_NO_SESSION, 0);
+    expect(WORDS("upgrade"), START_NO_SESSION, 0);
+    expect(WORDS("update", "--method", "npm"), START_NO_SESSION, 0);
     expect(WORDS("run", "-h"), START_NO_SESSION, 0);
     return check_summary("start_words_test");
 }

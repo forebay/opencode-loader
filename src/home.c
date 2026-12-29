@@ -8,7 +8,6 @@
 #include "spisor/file.h"
 
 const spisor_program_home_place OPENCODE_HOME_PLACES[OPENCODE_HOME_PLACE_COUNT] = {
-    {LOADER_HOME_VARIABLE, NULL, 0},
     {OPENCODE_CONFIG_VARIABLE, NULL, 0},
     {"XDG_CONFIG_HOME", OPENCODE_CONFIG_NAME, 0},
     {NULL, ".config/" OPENCODE_CONFIG_NAME, 0},

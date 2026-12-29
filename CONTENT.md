@@ -54,7 +54,12 @@ program can do all of it, and what gets installed is still the file.
   anything else behind it hands that to `opencode` as you typed it, so `oc run "a question"` works too.
   Before OpenCode starts, `oc` starts the programs your providers run in, and they end with it. When they cannot
   start, `oc` starts nothing and says why. `opencode` still starts OpenCode without them. A window `oc` starts has a
-  background service of its own, where `opencode` shares one among all its windows.
+  background service of its own, where `opencode` shares one among all its windows. `oc models` and the pages ask
+  that shared one, and OpenCode starts it where it does not run. It then stays after the window, with the programs of the
+  providers it needs, until you type `opencode service stop`.
+- `oc` needs OpenCode 2.5.1 or newer and names the version it found when that is older. It puts its file into the folder
+  OpenCode reads: `OPENCODE_CONFIG_DIR` when you set that, else `opencode` in `XDG_CONFIG_HOME` or in `~/.config`. When
+  OpenCode would read another folder, `oc` starts nothing and says so.
 - `oc loader sessions` lists the sessions of this folder, goes on with one, or deletes one once you said so.
   `oc loader models` shows the model OpenCode starts with and sets it to one of your providers' models or of those
   OpenCode offers by itself. It writes `model` in your own `opencode.json` or `opencode.jsonc` and leaves the rest of
