@@ -71,6 +71,13 @@ static cJSON *read_items(const cli_quiet_answer *answer, const char *command, in
     return whole_or_nothing(items, is_whole);
 }
 
+/** Whether text, up to the end of its first line, is the address of a service. */
+static int is_address(const char *text) {
+    size_t length = strcspn(text, "\r\n");
+    int is_web = strncmp(text, "http://", strlen("http://")) == 0 || strncmp(text, "https://", strlen("https://")) == 0;
+    return is_web && strcspn(text, " \t") >= length;
+}
+
 static cJSON *read_service(const spisor_program_asked_place *place, const cli_quiet_answer *answer, cJSON **refusal) {
     size_t length = strcspn(answer->output, "\r\n");
     (void)place;
@@ -80,6 +87,10 @@ static cJSON *read_service(const spisor_program_asked_place *place, const cli_qu
     }
     if (length == strlen("stopped") && strncmp(answer->output, "stopped", length) == 0) {
         return cJSON_CreateNull();
+    }
+    if (!is_address(answer->output)) {
+        *refusal = unknown_form(SERVICE_COMMAND);
+        return NULL;
     }
     char *address = spisor_memory_duplicate_text(answer->output);
     if (address == NULL) {
@@ -95,8 +106,22 @@ static int is_session(const cJSON *session) {
     return text_of(session, "id") != NULL && cJSON_IsNumber(member(session, "updated"));
 }
 
+static int has_id(const cJSON *items, const char *id) {
+    const cJSON *item;
+    cJSON_ArrayForEach(item, items) {
+        if (strcmp(text_of(item, "id"), id) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/** Adds told once, however often it is told: a page may not have a row twice. */
 static int add_session(cJSON *sessions, const cJSON *told) {
     const char *title = text_of(told, "title");
+    if (has_id(sessions, text_of(told, "id"))) {
+        return 1;
+    }
     cJSON *session = cJSON_CreateObject();
     int has_title = title != NULL && title[0] != '\0';
     int is_whole = cJSON_AddStringToObject(session, "id", text_of(told, "id")) != NULL &&
@@ -156,7 +181,8 @@ static int has_model(const cJSON *agent) {
 }
 
 static int is_agent(const cJSON *agent) {
-    return text_of(agent, "id") != NULL && (member(agent, "model") == NULL || has_model(agent));
+    const cJSON *model = member(agent, "model");
+    return text_of(agent, "id") != NULL && (model == NULL || cJSON_IsNull(model) || has_model(agent));
 }
 
 /** @implNote A hidden one is OpenCode's own helper, which no user picks. */

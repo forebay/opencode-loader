@@ -18,6 +18,9 @@ extern const spisor_program_question OPENCODE_SIGN_INS;
 /** Has OpenCode use another saved account, asked with sign_in_words; true once it does. */
 extern const spisor_program_question OPENCODE_ACCOUNT_SWITCH;
 
+/** Whether sign_in is a saved account that sign_in_words can name to OpenCode. */
+int can_name_account(const cJSON *sign_in);
+
 /** The service and the account of sign_in, for OPENCODE_ACCOUNT_SWITCH, freed by the caller; NULL when memory runs out. */
 cJSON *sign_in_words(const cJSON *sign_in);
 
