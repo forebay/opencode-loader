@@ -203,6 +203,28 @@ export function runRecords(state: string): string[] {
   return existsSync(folder) ? readdirSync(folder) : [];
 }
 
+/** What the process of `record` says it runs, by id; undefined for a record that is gone meanwhile. */
+function recordedRun(state: string, record: string): Record<string, string> | undefined {
+  try {
+    return (JSON.parse(readFileSync(join(state, "bundles", "runs", LOADER, record), "utf8")) as { run: Record<string, string> }).run;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Those of runRecords whose host runs the front door. */
+export function frontDoorRecords(state: string): string[] {
+  return runRecords(state).filter((record) => recordedRun(state, record)?.[FRONT_DOOR] !== undefined);
+}
+
+/** The processes recorded in `state` in which the loader's own program runs, with none of `plugins`. */
+export function programProcesses(state: string, plugins: readonly string[]): number[] {
+  const runsNoPlugin = (run: Record<string, string>): boolean => plugins.every((plugin) => run[plugin] === undefined);
+  return runRecords(state)
+    .filter((record) => runsNoPlugin(recordedRun(state, record) ?? { [plugins[0]!]: "" }))
+    .map((record) => Number.parseInt(record, 10));
+}
+
 /** The process running the layer of this loader in `language` beside the application, or undefined while none does. */
 export function layerProcess(state: string, language: string): number | undefined {
   const path = join(state, "processes", `${LOADER}.${language}.json`);
