@@ -7,13 +7,12 @@
 /**
  * @file
  * The program as an install meets it: stored from a catalog with the real runtime, started to register itself, and
- * started again by its command. OpenCode is a program of the kit that does nothing.
+ * started again by its command. OpenCode is a program of the kit that ends at once.
  */
 
 #define OLD_VERSION "1.15.1"
 #define ENTRY ".config/opencode/plugins/spisor-opencode-loader.js"
 #define EARLIER_FILE ".config/opencode/plugin/plugin-updater.js"
-#define CANNOT_START "cannot start OpenCode yet"
 #define NO_COMMAND "OpenCode's command line was not found"
 #define ONLY_THE_APP "is OpenCode's desktop app"
 #define CLOSING "close every OpenCode window and run `opencode service stop`"
@@ -63,6 +62,21 @@ static void expect_no_start(host_world *world, const char *path, const char *sai
     spisor_memory_release(starter);
 }
 
+/** Expects its command on path, NULL for the world's own, to start OpenCode, which ends at once. */
+static void expect_start(host_world *world, const char *path, const char *label) {
+    const char *arguments[] = {LOADER, "open", NULL};
+    program run;
+    char *starter = starter_path_of(world);
+    world_start(world, &run, starter, arguments, path, 1);
+    int code = program_finish(&run, 60000);
+    if (code != 0) {
+        fprintf(stderr, "%s: open answered %d, expected 0: %s\n", label, code, run.err);
+        check_failures++;
+    }
+    program_free(&run);
+    spisor_memory_release(starter);
+}
+
 static void an_install_has_it_register_itself_and_write_its_entry(void) {
     host_world world;
     start_opencode_world(&world, "register", "registers", LOADER_PATH);
@@ -73,14 +87,14 @@ static void an_install_has_it_register_itself_and_write_its_entry(void) {
     finish_world(&world);
 }
 
-static void its_command_says_that_it_cannot_run_yet(void) {
+static void its_command_starts_opencode_once_it_is_there(void) {
     host_world world;
     start_opencode_world(&world, "register", "cannot", LOADER_PATH);
     expect_install(&world, 0, "OpenCode was not found", "without OpenCode");
     expect_no_start(&world, NULL, NO_COMMAND, "without OpenCode");
     put_opencode(&world);
     expect_install(&world, 0, NULL, "with OpenCode");
-    expect_no_start(&world, NULL, CANNOT_START, "with OpenCode");
+    expect_start(&world, NULL, "with OpenCode");
     finish_world(&world);
 }
 
@@ -97,7 +111,7 @@ static void the_desktop_app_is_not_taken_for_the_command_line(void) {
     expect_no_start(&world, NULL, app, "with the desktop app alone");
 #if defined(_WIN32)
     write_in(world.bin, "opencode.cmd", "@exit /b 0\r\n");
-    expect_no_start(&world, NULL, CANNOT_START, "with a command line beside the desktop app");
+    expect_start(&world, NULL, "with a command line beside the desktop app");
     char *script = runtime_joined(world.bin, "opencode.cmd");
     CHECK(remove(script) == 0);
     spisor_memory_release(script);
@@ -105,9 +119,9 @@ static void the_desktop_app_is_not_taken_for_the_command_line(void) {
     char *further = runtime_joined(world.base.root, "further");
     write_in(further, "readme", "");
     char *command = runtime_joined(further, "opencode" EXECUTABLE_ENDING);
-    copy_file(FAKE_APPLICATION_PATH, command);
+    copy_file(TOLD_APPLICATION_PATH, command);
     snprintf(path, sizeof path, "%s" PATH_SEPARATOR PATH_SEPARATOR "%s", world.bin, further);
-    expect_no_start(&world, path, CANNOT_START, "with the command line behind the desktop app");
+    expect_start(&world, path, "with the command line behind the desktop app");
     spisor_memory_release(command);
     spisor_memory_release(further);
     spisor_memory_release(app);
@@ -251,7 +265,7 @@ static void one_that_broke_off_over_the_loader_that_was_data_is_finished(void) {
             start_world_over_data(&world, label, STOPPED_LOADER_PATH);
             break_install(&world, &BROKEN[index]);
             if (by_command) {
-                expect_no_start(&world, NULL, CANNOT_START, BROKEN[index].step);
+                expect_start(&world, NULL, BROKEN[index].step);
                 expect_program_installed(&world, BROKEN[index].step);
             }
             expect_install(&world, 0, NULL, BROKEN[index].step);
@@ -317,7 +331,7 @@ static void what_an_install_did_not_come_to_is_done_by_its_command(void) {
     program_free(&run);
     world.stops_at = NULL;
     CHECK(!exists_in(world.base.user, ENTRY));
-    expect_no_start(&world, NULL, CANNOT_START, "after an install that broke off");
+    expect_no_start(&world, NULL, FRONT_DOOR, "after an install that broke off");
     expect_registered(&world, NATIVE_VERSION, "by its command");
     expect_entry(&world, "by its command");
     spisor_memory_release(index);
@@ -490,7 +504,7 @@ typedef struct program_case {
 int main(int count, char **arguments) {
     static const program_case CASES[] = {
         CASE(an_install_has_it_register_itself_and_write_its_entry),
-        CASE(its_command_says_that_it_cannot_run_yet),
+        CASE(its_command_starts_opencode_once_it_is_there),
         CASE(the_desktop_app_is_not_taken_for_the_command_line),
         CASE(a_missing_opencode_is_told_and_nothing_is_written),
         CASE(files_from_before_spisor_are_named_and_stay),

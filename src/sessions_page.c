@@ -3,8 +3,8 @@
 #include <string.h>
 
 #include "opencode_answers.h"
-#include "page_reply.h"
 #include "page_change.h"
+#include "page_reply.h"
 #include "session_words.h"
 #include "spisor/allocation.h"
 #include "spisor/definition.h"
@@ -12,11 +12,18 @@
 #define DELETE_PAGE SESSIONS_PAGE "/delete"
 #define ENTER_KEY "enter"
 #define AGAIN_KEY "r"
+#define DELETE_KEY "d"
+#define LABEL "label"
 #define KEEP_ROW "keep"
 #define DELETE_ROW "delete"
 
 static const char *id_of(const cJSON *session) {
     return cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(session, "id"));
+}
+
+/** What the user was asked about session with, a copy ask_about made. */
+static const char *label_of(const cJSON *session) {
+    return cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(session, LABEL));
 }
 
 static char *joined(const char *first, const char *title, const char *last) {
@@ -37,27 +44,35 @@ static void tell_column(const terminal_writer *writer, const char *label) {
     writer->column(writer->context, &column);
 }
 
-static void tell_session(const terminal_writer *writer, const cJSON *session) {
-    static const terminal_key DELETE = {ENTER_KEY, "delete"};
+/** Tells session, one of sessions; 0 when memory runs out. */
+static int tell_session(const terminal_writer *writer, const cJSON *session, const cJSON *sessions) {
+    static const terminal_key KEYS[] = {{ENTER_KEY, "go on with it"}, {DELETE_KEY, "delete"}};
+    char *label = session_label(session, sessions);
     char age[SESSION_AGE_SIZE];
     session_age(age, session);
     const terminal_cell cell = {age, TERMINAL_ROLE_TEXT_MUTED};
     terminal_row row = SPISOR_INIT(terminal_row);
     row.id = page_change_can_name(id_of(session)) ? id_of(session) : NULL;
-    row.label = session_title(session);
+    row.label = label;
     row.cells = &cell;
     row.cell_count = 1;
-    row.keys = &DELETE;
-    row.key_count = row.id == NULL ? 0 : 1;
-    writer->row(writer->context, &row);
+    row.keys = KEYS;
+    row.key_count = row.id == NULL ? 0 : 2;
+    if (label != NULL) {
+        writer->row(writer->context, &row);
+    }
+    spisor_memory_release(label);
+    return label != NULL;
 }
 
-static void tell_sessions(const terminal_writer *writer, const cJSON *sessions) {
+/** Tells sessions; 0 when memory runs out. */
+static int tell_sessions(const terminal_writer *writer, const cJSON *sessions) {
     const cJSON *session;
+    int is_whole = 1;
     int count = cJSON_GetArraySize(sessions);
     if (count == 0) {
         writer->text(writer->context, "OpenCode has no session for this folder.", TERMINAL_ROLE_TEXT_MUTED);
-        return;
+        return 1;
     }
     if (count >= OPENCODE_MOST_SESSIONS) {
         writer->text(writer->context, "These are the newest ones. OpenCode lists no more at once.", TERMINAL_ROLE_TEXT_MUTED);
@@ -66,12 +81,13 @@ static void tell_sessions(const terminal_writer *writer, const cJSON *sessions) 
     tell_column(writer, "Session");
     tell_column(writer, "Last used");
     cJSON_ArrayForEach(session, sessions) {
-        tell_session(writer, session);
+        is_whole = is_whole && tell_session(writer, session, sessions);
     }
+    return is_whole;
 }
 
 static char *deleted_said(const sessions_page *page) {
-    return joined("Deleted \"", session_title(page->going), "\".");
+    return joined("Deleted \"", label_of(page->going), "\".");
 }
 
 /** Takes what came of a deletion that ended, after which the list is another one; 0 when memory runs out. */
@@ -98,7 +114,7 @@ static int take_deletion(sessions_page *page) {
 }
 
 static int tell_going(const sessions_page *page) {
-    char *said = page->going == NULL ? NULL : joined("Deleting \"", session_title(page->going), "\".");
+    char *said = page->going == NULL ? NULL : joined("Deleting \"", label_of(page->going), "\".");
     if (said != NULL) {
         page->writer->status(page->writer->context, said, TERMINAL_ROLE_TEXT_MUTED);
     }
@@ -126,12 +142,10 @@ static int tell_list(sessions_page *page) {
     } else if (sessions == NULL) {
         writer->text(writer->context, "Asking OpenCode, which starts its background service for this.", TERMINAL_ROLE_TEXT_MUTED);
     }
-    if (sessions != NULL) {
-        tell_sessions(writer, sessions);
-    }
+    int is_whole = sessions == NULL || tell_sessions(writer, sessions);
     spisor_program_free_answer(&known);
     tell_news(&page->news, writer);
-    return tell_going(page);
+    return is_whole && tell_going(page);
 }
 
 /* The question before one goes. */
@@ -146,7 +160,7 @@ static int tell_question(const sessions_page *page) {
     }
     char age[SESSION_AGE_SIZE];
     session_age(age, page->asked_about);
-    const char *parts[] = {"Delete \"", session_title(page->asked_about), "\", last used ", age, "?"};
+    const char *parts[] = {"Delete \"", label_of(page->asked_about), "\", last used ", age, "?"};
     char *question = spisor_joined_text(parts, sizeof parts / sizeof *parts);
     if (question == NULL) {
         return 0;
@@ -170,12 +184,27 @@ static spisor_status tell(void *context, const char *name) {
 
 /* The keys. */
 
+/** Remembers session, one of sessions, as the one the user is asked about; 0 when memory runs out. */
+static int remember(sessions_page *page, const cJSON *session, const cJSON *sessions) {
+    char *label = session_label(session, sessions);
+    cJSON *copy = label == NULL ? NULL : cJSON_Duplicate(session, 1);
+    int is_whole = copy != NULL && cJSON_AddStringToObject(copy, LABEL, label) != NULL;
+    spisor_memory_release(label);
+    forget_session(&page->asked_about);
+    if (!is_whole) {
+        cJSON_Delete(copy);
+        return 0;
+    }
+    page->asked_about = copy;
+    return 1;
+}
+
 /** Asks about the session called id where the list still has it; 0 when memory runs out. */
 static int ask_about(sessions_page *page, const char *id) {
     spisor_program_answer known;
     const cJSON *session;
     int is_whole = 1;
-    if (page->going != NULL) {
+    if (page->going != NULL || !page_change_can_name(id)) {
         return 1;
     }
     if (!page_question_look(&page->list, &known)) {
@@ -183,9 +212,7 @@ static int ask_about(sessions_page *page, const char *id) {
     }
     cJSON_ArrayForEach(session, page_question_value(&known)) {
         if (strcmp(id_of(session), id) == 0) {
-            forget_session(&page->asked_about);
-            page->asked_about = cJSON_Duplicate(session, 1);
-            is_whole = page->asked_about != NULL;
+            is_whole = remember(page, session, page_question_value(&known));
             break;
         }
     }
@@ -221,6 +248,12 @@ static spisor_status reply(sessions_page *page, const char *row) {
     return !is_deletion || delete_asked(page) ? page->writer->back(page->writer->context) : SPISOR_OUT_OF_MEMORY;
 }
 
+/** Has OpenCode go on with the session called id, unless it is being deleted; 0 when memory runs out. */
+static int go_on_with(sessions_page *page, const char *id) {
+    int is_going = page->going != NULL && strcmp(id_of(page->going), id) == 0;
+    return is_going || !page_change_can_name(id) || wish_session(page->wish, id);
+}
+
 static spisor_status chosen(void *context, const char *name, const char *row, const char *key) {
     sessions_page *page = context;
     if (strcmp(name, DELETE_PAGE) == 0) {
@@ -233,7 +266,10 @@ static spisor_status chosen(void *context, const char *name, const char *row, co
     if (strcmp(key, AGAIN_KEY) == 0) {
         page_question_again(&page->list);
     }
-    return strcmp(key, ENTER_KEY) != 0 || ask_about(page, row) ? SPISOR_OK : SPISOR_OUT_OF_MEMORY;
+    int is_whole = strcmp(key, ENTER_KEY) == 0    ? go_on_with(page, row)
+                   : strcmp(key, DELETE_KEY) == 0 ? ask_about(page, row)
+                                                  : 1;
+    return is_whole ? SPISOR_OK : SPISOR_OUT_OF_MEMORY;
 }
 
 static spisor_status filled(void *context, const char *name, const char *field, const char *value) {
@@ -262,8 +298,9 @@ static void take_answer(void *context) {
     page->writer->changed(page->writer->context);
 }
 
-void sessions_page_start(sessions_page *page, const char *binary, const cJSON *environment) {
+void sessions_page_start(sessions_page *page, start_wish *wish, const char *binary, const cJSON *environment) {
     memset(page, 0, sizeof *page);
+    page->wish = wish;
     page->opencode = (spisor_program_asked_place){binary, environment, NULL, page, take_answer};
     page->program = (terminal_program){(uint32_t)sizeof page->program, page, tell, chosen, filled, left, draw};
 }
@@ -274,7 +311,7 @@ int sessions_page_is_changing(const sessions_page *page) {
 
 void sessions_page_end(sessions_page *page, unsigned patience_milliseconds) {
     if (page->going != NULL) {
-        page_change_words words = {joined("Deleting \"", session_title(page->going), "\""), deleted_said(page)};
+        page_change_words words = {joined("Deleting \"", label_of(page->going), "\""), deleted_said(page)};
         page_change_finish(page->deletion, words, patience_milliseconds);
     }
     spisor_program_close_asker(page->deletion);

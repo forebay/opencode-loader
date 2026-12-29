@@ -8,6 +8,7 @@
 #include "spisor/file.h"
 
 #define MODEL_MEMBER "model"
+#define AGENT_MEMBER "default_agent"
 
 /** The files, and the model each names, NULL for none. */
 typedef struct named_models {
@@ -107,6 +108,21 @@ int read_default_model(const char *home, default_model *model, cJSON **refusal) 
 void free_default_model(default_model *model) {
     spisor_memory_release(model->name);
     model->name = NULL;
+}
+
+int read_default_agent(const char *home, char **agent, cJSON **refusal) {
+    opencode_config config;
+    const char *named = NULL;
+    *agent = NULL;
+    int is_read = read_config(home, &config, refusal);
+    for (size_t index = 0; is_read && index < CONFIG_FILE_COUNT; index++) {
+        const char *here = text_of(config.files[index].settings, AGENT_MEMBER);
+        named = here == NULL ? named : here;
+    }
+    *agent = named == NULL ? NULL : spisor_memory_duplicate_text(named);
+    is_read = is_read && (named == NULL || *agent != NULL);
+    free_config(&config);
+    return is_read;
 }
 
 static int is_same_name(const char *one, const char *other) {

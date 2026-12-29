@@ -3,6 +3,7 @@
 #include "cli/output.h"
 #include "cli/refusal.h"
 #include "keeper.h"
+#include "launch.h"
 #include "open.h"
 #include "opencode.h"
 #include "program/program.h"
@@ -16,18 +17,20 @@
 
 /**
  * A word this program is started with, given what follows it: whether there is anything to do, NULL for always, and
- * what it does once the program is registered, NULL for nothing more. Each answers the exit code.
+ * what it does once the program is registered, NULL for nothing more. Each answers the exit code, and so does what prints
+ * and frees why the program could not be registered.
  */
 typedef struct word {
     const char *name;
     int (*is_needed)(int count, char **arguments, int *code);
     int (*run)(spisor_program *program, int count, char **arguments);
+    int (*refuse)(cJSON *refusal);
 } word;
 
 static const word WORDS[] = {
-    {"register", NULL, NULL},
-    {"open", NULL, opencode_open},
-    {"session", opencode_may_keep, opencode_keep},
+    {"register", NULL, NULL, cli_refuse},
+    {"open", NULL, opencode_open, opencode_refuse_start},
+    {"session", opencode_may_keep, opencode_keep, cli_refuse},
 };
 
 static const word *word_named(const char *name) {
@@ -52,7 +55,7 @@ static int run_registered(spisor_program *program, const word *asked, int count,
     cJSON *refusal = NULL;
     if (!opencode_register(program, &refusal)) {
         spisor_program_refuse(program, refusal);
-        return cli_refuse(refusal);
+        return asked->refuse(refusal);
     }
     return asked->run == NULL ? CLI_EXIT_DONE : asked->run(program, count, arguments);
 }

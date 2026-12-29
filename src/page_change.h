@@ -20,8 +20,8 @@ int page_change_runs(spisor_program_asker *change);
 int page_change_can_name(const char *id);
 
 /**
- * For a run that ends with change not told of yet, once the terminal is free: waits up to patience_milliseconds, stops
- * what still runs then, and prints on standard error what is waited for and what came of it.
+ * For a run that ends with change not told of yet, once the terminal is free: waits up to patience_milliseconds, lets go what
+ * still runs then, and prints on standard error what is waited for and what came of it.
  */
 void page_change_finish(spisor_program_asker *change, page_change_words words, unsigned patience_milliseconds);
 

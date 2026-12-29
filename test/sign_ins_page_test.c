@@ -9,6 +9,7 @@
 #include "allocation_failure.h"
 #include "page_book.h"
 #include "spisor/json_allocation.h"
+#include "settled_question.h"
 
 /** @file The page `sign-ins` over a stand-in for OpenCode, whose answers have the form OpenCode 2.6.7 gave on Linux. */
 
@@ -89,6 +90,7 @@ static void start_scene(const char *answer) {
 }
 
 static void end_scene(void) {
+    settle_question(&now.page.list);
     book_end(&now.book);
     sign_ins_page_end(&now.page, 0);
     cJSON_Delete(now.environment);
