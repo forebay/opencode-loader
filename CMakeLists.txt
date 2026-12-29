@@ -45,6 +45,8 @@ target_include_directories(opencode_loader_pages PUBLIC src ${opencode_loader_fo
 target_link_libraries(opencode_loader_pages PUBLIC spisor_program)
 spisor_strict_warnings(opencode_loader_pages)
 
+# The clock no change of the time moves, of runtime too.
+set_property(SOURCE src/launch.c APPEND PROPERTY INCLUDE_DIRECTORIES ${opencode_loader_library}/runtime/src)
 set(loader_program_sources main.c open.c launch.c register.c keeper.c need.c)
 list(TRANSFORM loader_program_sources PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/src/)
 add_executable(opencode-loader ${loader_program_sources} src/layers.c)

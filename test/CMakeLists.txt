@@ -138,6 +138,8 @@ if(SPISOR_TERMINAL_LIBRARY)
         SCREENS_PATH="${CMAKE_CURRENT_BINARY_DIR}/screens")
 endif()
 
+set_property(SOURCE ${PROJECT_SOURCE_DIR}/src/launch.c APPEND PROPERTY INCLUDE_DIRECTORIES ${spisor_library_SOURCE_DIR}/runtime/src)
+
 # The program that takes a test's word for it that a terminal is attached.
 add_executable(drawing_loader ${loader_program_sources} ${PROJECT_SOURCE_DIR}/src/layers.c
     $<TARGET_OBJECTS:cli_terminal_attached_test_hook>)
@@ -145,8 +147,9 @@ target_link_libraries(drawing_loader PRIVATE opencode_loader_objects opencode_lo
 set_target_properties(drawing_loader PROPERTIES SPISOR_TEST_ONLY TRUE)
 spisor_strict_warnings(drawing_loader)
 
-# The program with layers of no provider, which do what files tell them.
-add_executable(keeping_loader ${loader_program_sources} stand_in_layers.c)
+# The program with layers of no provider, which do what files tell them, and waits that end late where a variable says so.
+add_executable(keeping_loader ${loader_program_sources} stand_in_layers.c late_waits.c)
+target_compile_definitions(keeping_loader PRIVATE spisor_program_wait_for_asker=wait_late_for_asker)
 target_link_libraries(keeping_loader PRIVATE opencode_loader_objects opencode_loader_pages spisor_allocator)
 target_include_directories(keeping_loader PRIVATE ${spisor_library_SOURCE_DIR}/runtime/src)
 set_target_properties(keeping_loader PROPERTIES SPISOR_TEST_ONLY TRUE)
