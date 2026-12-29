@@ -12,6 +12,8 @@
 #define OPENCODE_PLUGIN_FOLDER "plugins"
 
 #define LOADER_ID "opencode-loader"
+/** The plugin that brings the models of the user's providers into OpenCode. */
+#define FRONT_DOOR_PLUGIN "opencode-proxy"
 /** The command the user types. */
 #define LOADER_COMMAND "oc"
 /** Names OpenCode's folder for this loader alone, before what OpenCode itself reads. */

@@ -7,6 +7,7 @@
 
 const terminal_program *shared_pages_prepare(void *context, cJSON **refusal) {
     shared_pages *pages = context;
+    pages->environment = spisor_program_environment(pages->loader);
     int is_found = (pages->ui = spisor_program_service(pages->loader, "ui", 1, refusal)) != NULL &&
                    (pages->processes = spisor_program_service(pages->loader, "processes", 2, refusal)) != NULL &&
                    (pages->places = spisor_program_service(pages->loader, "places", 1, refusal)) != NULL &&
@@ -40,7 +41,7 @@ static int open_provider_pages(shared_pages *pages, forebay_pages_open_argument 
 int shared_pages_open(void *context, const terminal_writer *writer, cJSON **refusal) {
     shared_pages *pages = context;
     size_t count = 0;
-    runtime_variable *variables = spisor_program_variables(spisor_program_environment(pages->loader), &count);
+    runtime_variable *variables = spisor_program_variables(pages->environment, &count);
     int is_open = variables != NULL &&
                   open_plugin_pages(pages,
                                     (runtime_pages_open_argument){.size = sizeof(runtime_pages_open_argument),
@@ -58,6 +59,7 @@ int shared_pages_open(void *context, const terminal_writer *writer, cJSON **refu
                                                                     .environment_count = count,
                                                                     .host_id = LOADER_ID,
                                                                     .plugin_pages = PLUGIN_PAGES,
+                                                                    .chooser = pages->chooser,
                                                                     .ui = pages->ui,
                                                                     .processes = pages->processes,
                                                                     .places = pages->places},

@@ -2,8 +2,8 @@
 
 /**
  * @file
- * `oc loader plugins`, `providers` and `accounts` as a user starts them, over the real runtime and forebay-library, with a
- * stand-in for the library that draws. It presses the keys it is told and writes down which pages were shown.
+ * `oc loader models`, `plugins`, `providers` and `accounts` as a user starts them, over the real runtime and
+ * forebay-library, with a stand-in for the library that draws. It presses the keys it is told and writes down which pages were shown.
  */
 
 #define SUITE "pages"
@@ -63,8 +63,18 @@ static void expect_no_page(host_world *world, const char *const *words, const ch
     program_free(&run);
 }
 
+/** Lists the front door again with the setting that says under which provider OpenCode has its models. */
+static void list_front_door_with_settings(install_base *base) {
+    static const char *const MANIFEST = "{\"id\": \"" FRONT_DOOR "\", \"version\": \"1.0.0\", \"language\": \"fixture-one\", "
+                                        "\"config\": {\"defaults\": {\"opencode\": {\"providerId\": \"forebay\"}}}}";
+    list_file(base, catalog_item(base, FRONT_DOOR, "plugin", "fixture-one", "1.0.0"), FRONT_DOOR, "1.0.0", "plugin.json",
+              MANIFEST, 0);
+    write_catalog(base);
+}
+
 static void start_installed_world(host_world *world, const char *label) {
     start_opencode_world(world, SUITE, label, DRAWING_LOADER_PATH);
+    list_front_door_with_settings(&world->base);
     put_opencode(world);
     expect_install(world, 0, NULL, label);
 }
@@ -76,6 +86,7 @@ static void its_words_show_the_shared_pages(void) {
     expect_pages(&world, "plugins", "plugin/" FRONT_DOOR " enter",
                  PLUGINS_TOLD "spisor/plugin/" FRONT_DOOR ": switch-off\n" PLUGINS_TOLD "closed\n");
     expect_pages(&world, "providers", "", "forebay/providers:\nclosed\n");
+    expect_pages(&world, "models", "default enter", "models: default\nforebay/pick/default:\nmodels: default\nclosed\n");
     expect_pages(&world, "accounts", "", "forebay/accounts:\nclosed\n");
     finish_world(&world);
 }
@@ -99,9 +110,9 @@ static void other_words_show_nothing_and_are_not_repeated(void) {
     static const char *const ALONE[] = {NULL};
     host_world world;
     start_installed_world(&world, "words");
-    expect_no_page(&world, NONE, "xterm", 2, "loader takes providers, accounts, plugins, or action");
-    expect_no_page(&world, FOREIGN, "xterm", 2, "loader takes providers, accounts, plugins, or action");
-    expect_no_page(&world, FURTHER, "xterm", 2, "loader takes providers, accounts, plugins, or action");
+    expect_no_page(&world, NONE, "xterm", 2, "loader takes models, providers, accounts, plugins, or action");
+    expect_no_page(&world, FOREIGN, "xterm", 2, "loader takes models, providers, accounts, plugins, or action");
+    expect_no_page(&world, FURTHER, "xterm", 2, "loader takes models, providers, accounts, plugins, or action");
     expect_no_page(&world, HANDED_OVER, "xterm", 1, "cannot start OpenCode yet");
     expect_no_page(&world, ALONE, "xterm", 1, "cannot start OpenCode yet");
     finish_world(&world);
