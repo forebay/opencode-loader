@@ -1,10 +1,10 @@
 serves opencode
-used runtime_settled_change src/register.c at feature/joined-library
-used pages.0 src/shared_pages.c at feature/joined-library
-used spisor_joined_text src/home.c at feature/joined-library
-used forebay.pages.0 src/shared_pages.c at feature/joined-library
-used forebay_pages_definition src/models_page.c at feature/joined-library
-used forebay_pages_chooser src/models_page.c at feature/joined-library
-used program/layers.h src/layers.h at feature/joined-library
-used program/program.h src/main.c at feature/joined-library
-used program/pages.h src/open_pages.c at feature/joined-library
+used runtime_settled_change src/register.c
+used pages.0 src/shared_pages.c
+used spisor_joined_text src/home.c
+used forebay.pages.0 src/shared_pages.c
+used forebay_pages_definition src/models_page.c
+used forebay_pages_chooser src/models_page.c
+used program/layers.h src/layers.h
+used program/program.h src/main.c
+used program/pages.h src/open_pages.c
