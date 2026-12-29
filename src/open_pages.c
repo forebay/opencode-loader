@@ -4,10 +4,12 @@
 #include "cli/words.h"
 #include "find_command.h"
 #include "home.h"
+#include "home_page.h"
 #include "models_page.h"
 #include "opencode.h"
 #include "opencode_models_page.h"
 #include "program/pages.h"
+#include "sessions_page.h"
 #include "shared_pages.h"
 #include "sign_ins_page.h"
 #include "spisor/allocation.h"
@@ -15,9 +17,11 @@
 /** One time the pages are open: those every loader has, and `oc`'s own. */
 typedef struct pages_run {
     shared_pages shared;
+    home_page start;
     models_page models;
     opencode_models_page offered;
     sign_ins_page sign_ins;
+    sessions_page sessions;
     opencode_command opencode;
     char *home;
 } pages_run;
@@ -36,6 +40,8 @@ static const terminal_program *prepare(void *context, cJSON **refusal) {
     int is_found = run->home != NULL && opencode_find_command(program, &run->opencode, refusal);
     opencode_models_page_start(&run->offered, &run->models, run->opencode.path, run->shared.environment);
     sign_ins_page_start(&run->sign_ins, run->opencode.path, run->shared.environment);
+    sessions_page_start(&run->sessions, run->opencode.path, run->shared.environment);
+    home_page_start(&run->start, run->opencode.path, run->shared.environment, run->home);
     return is_found ? told : NULL;
 }
 
@@ -44,11 +50,15 @@ static int open_in(void *context, const terminal_writer *writer, cJSON **refusal
     run->models.writer = writer;
     run->offered.writer = writer;
     run->sign_ins.writer = writer;
+    run->sessions.writer = writer;
+    run->start.writer = writer;
     return shared_pages_open(&run->shared, writer, refusal) &&
            spisor_program_add_page_part(&run->shared.table, (spisor_program_page_part){MODELS_PAGE, &run->models.program}) &&
            spisor_program_add_page_part(&run->shared.table,
                                         (spisor_program_page_part){OPENCODE_MODELS_PAGE, &run->offered.program}) &&
-           spisor_program_add_page_part(&run->shared.table, (spisor_program_page_part){SIGN_INS_PAGE, &run->sign_ins.program});
+           spisor_program_add_page_part(&run->shared.table, (spisor_program_page_part){SIGN_INS_PAGE, &run->sign_ins.program}) &&
+           spisor_program_add_page_part(&run->shared.table, (spisor_program_page_part){SESSIONS_PAGE, &run->sessions.program}) &&
+           spisor_program_add_page_part(&run->shared.table, (spisor_program_page_part){HOME_PAGE, &run->start.program});
 }
 
 static void end_run(void *context, int is_signalled) {
@@ -57,11 +67,13 @@ static void end_run(void *context, int is_signalled) {
     models_page_end(&run->models);
     opencode_models_page_end(&run->offered);
     sign_ins_page_end(&run->sign_ins);
+    sessions_page_end(&run->sessions);
+    home_page_end(&run->start);
     opencode_free_command(&run->opencode);
     spisor_memory_release(run->home);
 }
 
-int opencode_show_page(spisor_program *program, const char *page) {
+int opencode_show_page(spisor_program *program, const char *page, int (*unseen)(spisor_program *program)) {
     pages_run run = {.shared = {.loader = program}};
     const spisor_program_shown_pages shown = {LOADER_COMMAND, page, &run, prepare, open_in, end_run};
     spisor_program_pages_ending ending;
@@ -69,6 +81,5 @@ int opencode_show_page(spisor_program *program, const char *page) {
     spisor_program_pages_outcome outcome = spisor_program_show_pages(program, &shown, &ending, &refusal);
     return outcome == SPISOR_PROGRAM_PAGES_SHOWN    ? ending.code
            : outcome == SPISOR_PROGRAM_PAGES_FAILED ? cli_refuse_printably(refusal)
-                                                    : cli_misuse("loader shows pages, which needs a terminal that can be "
-                                                                 "drawn on and a library that draws");
+                                                    : unseen(program);
 }
