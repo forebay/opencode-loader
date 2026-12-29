@@ -34,6 +34,12 @@ set_target_properties(models_page_test PROPERTIES SPISOR_TEST_ONLY TRUE)
 spisor_strict_warnings(models_page_test)
 add_test(NAME models_page_test COMMAND models_page_test)
 
+add_executable(start_words_test start_words_test.c)
+target_link_libraries(start_words_test PRIVATE opencode_loader_objects spisor_allocator)
+target_include_directories(start_words_test PRIVATE ${spisor_library_SOURCE_DIR}/test)
+spisor_strict_warnings(start_words_test)
+add_test(NAME start_words_test COMMAND start_words_test)
+
 add_executable(sign_ins_page_test sign_ins_page_test.c)
 target_link_libraries(sign_ins_page_test PRIVATE opencode_loader_objects opencode_loader_pages spisor_allocator_counting)
 target_include_directories(sign_ins_page_test PRIVATE ${spisor_library_SOURCE_DIR}/test ${spisor_library_SOURCE_DIR}/src
