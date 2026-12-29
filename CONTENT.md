@@ -49,16 +49,21 @@ program can do all of it, and what gets installed is still the file.
 - `src/` holds the program, built on the frame that [spisor/library](https://github.com/spisor/library) has for such
   programs, and `host.json` describes it. An install starts it with `register`. It then finds OpenCode's folder and
   puts its file there. `oc` alone shows how OpenCode stands: its background service, the last seven days with the cost
-  as OpenCode counts it, your sessions, and the agents that have a model of their own. `oc loader sessions` lists the
-  sessions of this folder and deletes one once you said so. Quit while OpenCode is still at it, and `oc` waits up to a
-  minute and says what came of it. `oc loader providers`, `oc loader accounts` and `oc loader plugins` show the
-  pages that every loader has, and `oc loader action <plugin> <action>` runs what a plugin offers. `oc loader models` shows the model OpenCode starts with and sets it to one of your providers' models or of those
+  as OpenCode counts it, your sessions, and the agents that have a model of their own. Start and Continue begin there.
+  Start looks first whether the model OpenCode starts with is still offered, and asks you when it is not. `oc` with
+  anything else behind it hands that to `opencode` as you typed it, so `oc run "a question"` works too.
+  Before OpenCode starts, `oc` starts the programs your providers run in, and they end with it. When they cannot
+  start, `oc` starts nothing and says why. `opencode` still starts OpenCode without them. A window `oc` starts has a
+  background service of its own, where `opencode` shares one among all its windows.
+- `oc loader sessions` lists the sessions of this folder, goes on with one, or deletes one once you said so.
+  `oc loader models` shows the model OpenCode starts with and sets it to one of your providers' models or of those
   OpenCode offers by itself. It writes `model` in your own `opencode.json` or `opencode.jsonc` and leaves the rest of
   the file, with your comments, as it is. `oc loader sign-ins` shows where you are signed in with OpenCode and which
-  account of a service it uses, and has it use another one. To sign in to a provider it hands the terminal to
-  `opencode auth login` and comes back once that ended. It asks OpenCode's own commands for all of that and reads no
-  key or token. It cannot start OpenCode yet, and it cannot run the providers that live beside it. Both end with an
-  error that says so, and no build makes a bundle of it unless asked.
+  account of a service it uses, has it use another one, and signs you out. To sign in to a provider it hands the
+  terminal to `opencode auth login` and comes back once that ended. It asks OpenCode's own commands for all of that and
+  reads no key or token. Quit while OpenCode is still changing something, and `oc` waits up to a minute and says what
+  came of it. `oc loader providers`, `oc loader accounts` and `oc loader plugins` show the pages that every loader has,
+  and `oc loader action <plugin> <action>` runs what a plugin offers.
 - `entry/spisor.js` is that file. What it has to know of the install, the program writes before it as the constant
   `GIVEN`.
 - `scripts/` builds what the tests run and packs `standard.json` into the bundle that gets installed.
