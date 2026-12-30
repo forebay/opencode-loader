@@ -1,0 +1,11 @@
+{
+  "id": "opencode-loader",
+  "version": "2.0.0",
+  "label": "OpenCode",
+  "commands": ["oc", "ocl", "opencode-loader"],
+  "frontDoor": "opencode-proxy",
+  "libraries": ["runtime", "forebay-library"],
+  "pages": "terminal-pages",
+  "closing": "close every OpenCode window and run `opencode service stop`",
+  "servesInside": true
+}

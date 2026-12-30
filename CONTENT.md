@@ -41,10 +41,39 @@ To rule OpenCode's own models out everywhere, add this to `opencode.json`. It al
 
 ## What is in here
 
-- `standard.json` is the whole loader. It says where OpenCode keeps its files, holds the file for its plugin folder, and
-  says that it needs `opencode-proxy`.
+The loader is on its way from a file that `spisor-host` reads to a program of its own, in C. Both are here until the
+program can do all of it, and what gets installed is still the file.
+
+- `standard.json` is the loader as it gets installed. It says where OpenCode keeps its files, holds the file for its
+  plugin folder, and says that it needs `opencode-proxy`.
+- `src/` holds the program, built on the frame that [spisor/library](https://github.com/spisor/library) has for such
+  programs, and `host.json` describes it. An install starts it with `register`. It then finds OpenCode's folder and
+  puts its file there. `oc` alone shows how OpenCode stands: its background service, the last seven days with the cost
+  as OpenCode counts it, your sessions, and the agents that have a model of their own. Start and Continue begin there.
+  Start looks first whether the model OpenCode starts with is still offered, and asks you when it is not. `oc` with
+  anything else behind it hands that to `opencode` as you typed it, so `oc run "a question"` works too.
+  Before OpenCode starts, `oc` starts the programs your providers run in, and they end with it. When they cannot
+  start, `oc` starts nothing and says why. `opencode` still starts OpenCode without them. A window `oc` starts has a
+  background service of its own, where `opencode` shares one among all its windows. `oc models` and the pages ask
+  that shared one, and OpenCode starts it where it does not run. It then stays after the window, with the programs of the
+  providers it needs, until you type `opencode service stop`.
+- `oc` needs OpenCode 2.5.1 or newer and names the version it found when that is older. It puts its file into the folder
+  OpenCode reads: `OPENCODE_CONFIG_DIR` when you set that, else `opencode` in `XDG_CONFIG_HOME` or in `~/.config`. When
+  OpenCode would read another folder, `oc` starts nothing and says so.
+- `oc loader sessions` lists the sessions of this folder, goes on with one, or deletes one once you said so.
+  `oc loader models` shows the model OpenCode starts with and sets it to one of your providers' models or of those
+  OpenCode offers by itself. It writes `model` in your own `opencode.json` or `opencode.jsonc` and leaves the rest of
+  the file, with your comments, as it is. `oc loader sign-ins` shows where you are signed in with OpenCode and which
+  account of a service it uses, has it use another one, and signs you out. To sign in to a provider it hands the
+  terminal to `opencode auth login` and comes back once that ended. It asks OpenCode's own commands for all of that and
+  reads no key or token. Quit while OpenCode is still changing something, and `oc` waits up to a minute and says what
+  came of it. `oc loader providers`, `oc loader accounts` and `oc loader plugins` show the pages that every loader has,
+  and `oc loader action <plugin> <action>` runs what a plugin offers.
+- `entry/spisor.js` is that file. What it has to know of the install, the program writes before it as the constant
+  `GIVEN`.
 - `scripts/` builds what the tests run and packs `standard.json` into the bundle that gets installed.
-- `src/` and `test/` hold the tests. They install the loader into a temporary home and run it in the real OpenCode.
+- `test/` holds the tests. The ones in C install the program into a temporary home. The ones in TypeScript run the file
+  under Node, Bun and the real OpenCode.
 
 ## Build and test
 
@@ -57,6 +86,14 @@ npm ci --prefix siblings/typescript
 npm run build --prefix siblings/typescript
 npm ci
 npm test
+```
+
+`npm test` builds the program too. Its own tests run with:
+
+```
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+ctest --test-dir build --output-on-failure -C Release
 ```
 
 On Windows the test that installs `oc` runs only on GitHub's machines, since it changes the `PATH` of the user.

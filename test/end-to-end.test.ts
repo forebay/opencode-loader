@@ -19,9 +19,9 @@ import {
 } from "../siblings/opencode-proxy/test/fixtures/opencode-cli.js";
 import { OWN_ANSWER, OWN_MODEL, ownProvider, type OwnProvider } from "../siblings/opencode-proxy/test/fixtures/own-provider.js";
 import { leakedFiles, realOpencodeFiles } from "../siblings/opencode-proxy/test/fixtures/real-home.js";
-import { builtCatalog, checkedSpisorHost, spisorHost, type World } from "./catalog-world.js";
+import { builtCatalog, checkedSpisorHost, typedOc, type World } from "./catalog-world.js";
 import { endToEndRoot, liesUnderOnWindows } from "./end-to-end-gate.js";
-import { homeWithEntry, layerProcess, liveRuns, LOADER, recordRunHere, replacedInProcessEntry, runRecords, setLoaderSetting, shortenedBound, storeModelMap, type Home } from "./home.js";
+import { FRONT_DOOR, frontDoorRecords, homeWithEntry, layerProcess, liveRuns, LOADER, programProcesses, recordRunHere, replacedInProcessEntry, runRecords, setLoaderSetting, changedBound, storeModelMap, type Home } from "./home.js";
 import { bundledProvider, MODEL, MODEL_REFERENCE, PROVIDER, providerManifest, SERVED } from "./provider.js";
 import { openedTerminal, recentIn, type Terminal } from "./terminal.js";
 import { APP_PROMPTS, desktopApp } from "./desktop-app.js";
@@ -159,7 +159,7 @@ export async function startHost(options) {
   itOnce.each([
     ["is refused", {}, (laid: Laid) => setLoaderSetting(laid.home, "plugins.opencode-proxy.enabled", false), "plugins.opencode-proxy.enabled"],
     ["was removed but for its entry", {}, async (laid: Laid) => rmSync(laid.home.places.SPISOR_CACHE!, REMOVE), "spisor did not start opencode-loader"],
-    ["runs a provider that fails at its start", { mode: 5 }, async (laid: Laid) => shortenedBound(laid.home, "SETTLE_MILLISECONDS", 2000), "the provider test-provider is not running, as its activate threw"],
+    ["runs a provider that fails at its start", { mode: 5 }, async (laid: Laid) => changedBound(laid.home, "SETTLE_MILLISECONDS", 2000), "the provider test-provider is not running, as its activate threw"],
   ])("answers through the user's own provider when this loader %s, and tells the reason to who asks for its model", async (_what, settings, broken, reason) => {
     const laid = await laidOut(settings);
     await broken(laid);
@@ -262,7 +262,7 @@ export async function startHost(options) {
   async function firstStart(start: (original: string) => string, configuration: object = {}, providerId = PROVIDER_ID): Promise<Laid & Witness> {
     const laid = await laidOut({}, configuration);
     if (providerId !== PROVIDER_ID) setProviderId(laid.home, providerId);
-    shortenedBound(laid.home, "START_BOUND_MILLISECONDS", 12000);
+    changedBound(laid.home, "START_BOUND_MILLISECONDS", 12000);
     replacedInProcessEntry(laid.home, start);
     return { ...laid, ...witnessIn(laid.home.opencodeConfig, [PROVIDER_ID, RENAMED]) };
   }
@@ -516,7 +516,7 @@ interface InstallReport {
   loaders: Array<{ id: string; commands: string[] }>;
 }
 
-describe.runIf(ROOT !== undefined).each(OPENCODE_VERSIONS.slice(-1))("opencode-loader installed from a catalog, launching OpenCode %s", (version) => {
+describe.runIf(ROOT !== undefined).each(OPENCODE_VERSIONS.slice(-1))("opencode-loader installed from a catalog, whose oc starts OpenCode %s", (version) => {
   let world: World;
   let catalog: string;
   let configDirectory: string;
@@ -540,6 +540,18 @@ describe.runIf(ROOT !== undefined).each(OPENCODE_VERSIONS.slice(-1))("opencode-l
     };
   }
 
+  /** Installs the loader, which the user chooses, with `plugins`. */
+  function installed(...plugins: string[]): InstallReport {
+    const chosen = plugins.flatMap((plugin) => ["--plugin", plugin]);
+    return JSON.parse(checkedSpisorHost(world, ["install", "--catalog", catalog, "--host", LOADER, ...chosen])) as InstallReport;
+  }
+
+  /** The world with `changes` in its environment, one of undefined taken out. */
+  function worldWith(changes: Readonly<Record<string, string | undefined>>): World {
+    const environment = Object.fromEntries(Object.entries({ ...world.environment, ...changes }).filter((entry): entry is [string, string] => entry[1] !== undefined));
+    return { base: world.base, environment };
+  }
+
   beforeAll(async () => {
     const base = realpathSync(mkdtempSync(join(ROOT!, "loader-end-to-end-")));
     if (IS_WINDOWS && !liesUnderOnWindows(base, process.env.RUNNER_TEMP!)) throw new Error(`the temp base ${base} lies outside RUNNER_TEMP`);
@@ -558,21 +570,21 @@ describe.runIf(ROOT !== undefined).each(OPENCODE_VERSIONS.slice(-1))("opencode-l
     }
   }, SETUP_TIMEOUT_MILLISECONDS);
 
-  it("puts its entry into OpenCode's plugins folder and enables opencode-proxy alone", () => {
-    const report = JSON.parse(checkedSpisorHost(world, ["install", "--catalog", catalog])) as InstallReport;
+  it("puts its entry into OpenCode's plugins folder and enables no plugin nobody chose", () => {
+    const report = installed();
 
-    expect(report.enabled).toEqual(["opencode-proxy"]);
+    expect(report.enabled).toEqual([]);
     expect(report.loaders.find((loader) => loader.id === LOADER)?.commands).toEqual(["oc", "ocl", "opencode-loader"]);
     expect(readdirSync(join(configDirectory, "plugins"))).toEqual([`spisor-${LOADER}.js`]);
     expect(userPathEntriesUnder(world.base)).toEqual(IS_WINDOWS ? [join(world.environment.SPISOR_STATE!, "bin")] : []);
   }, TEST_TIMEOUT_MILLISECONDS);
 
   it("serves a request through the provider it was given, and leaves no OpenCode and no layer running", async () => {
-    checkedSpisorHost(world, ["install", "--catalog", catalog, "--plugin", PROVIDER]);
+    installed(PROVIDER);
 
     const state = world.environment.SPISOR_STATE!;
     const launched = async (): Promise<void> => {
-      const run = spisorHost(world, ["launch", LOADER, "--standalone", ...ASKED]);
+      const run = typedOc(world, ASKED);
       expect(run.stdout, run.stderr).toContain(SERVED);
       expect(run.status).toBe(0);
       await expectNothingLeft(version, world.base);
@@ -585,6 +597,42 @@ describe.runIf(ROOT !== undefined).each(OPENCODE_VERSIONS.slice(-1))("opencode-l
     expect(runRecords(state)).toEqual([]);
   }, TEST_TIMEOUT_MILLISECONDS);
 
+  it.each([
+    ["OPENCODE_CONFIG_DIR", (folder: string) => ({ OPENCODE_CONFIG_DIR: folder }), []],
+    ["XDG_CONFIG_HOME", (folder: string) => ({ OPENCODE_CONFIG_DIR: undefined, XDG_CONFIG_HOME: folder }), ["opencode"]],
+    ["the user's home", (folder: string) => ({ OPENCODE_CONFIG_DIR: undefined, XDG_CONFIG_HOME: undefined, HOME: folder, USERPROFILE: folder }), [".config", "opencode"]],
+  ] as const)("serves a request where %s names OpenCode's folder", async (name, changes, below) => {
+    installed(PROVIDER);
+    const folder = join(world.base, "folders", name.replaceAll(/\W/g, "-"));
+    mkdirSync(folder, { recursive: true });
+
+    const run = typedOc(worldWith(changes(folder)), ASKED);
+
+    expect(run.stdout, run.stderr).toContain(SERVED);
+    expect(readdirSync(join(folder, ...below, "plugins"))).toEqual([`spisor-${LOADER}.js`]);
+    await expectNothingLeft(version, world.base);
+  }, TEST_TIMEOUT_MILLISECONDS);
+
+  it("starts nothing where OpenCode would read no entry", async () => {
+    installed(PROVIDER);
+
+    const run = typedOc(worldWith({ OPENCODE_CONFIG_DIR: "" }), ASKED);
+
+    expect(run.stderr).toContain("OPENCODE_CONFIG_DIR is set to nothing");
+    expect(run.stdout).toBe("");
+    expect(run.status).toBe(1);
+    await expectNothingLeft(version, world.base);
+  }, TEST_TIMEOUT_MILLISECONDS);
+
+  it.each(["upgrade", "update"])("hands `oc %s` to OpenCode, which has that version already", (word) => {
+    installed(PROVIDER);
+
+    const run = typedOc(world, [word, "--method", "npm", version]);
+
+    expect(`${run.stdout}${run.stderr}`).toContain(`${version} is already installed`);
+    expect(run.status).toBe(0);
+  }, TEST_TIMEOUT_MILLISECONDS);
+
   describe("with a provider written in C", () => {
     let server: OpencodeServer;
     let state: string;
@@ -592,8 +640,9 @@ describe.runIf(ROOT !== undefined).each(OPENCODE_VERSIONS.slice(-1))("opencode-l
     let providerFolder: string;
 
     beforeAll(async () => {
-      checkedSpisorHost(world, ["install", "--catalog", catalog, "--plugin", C_PROVIDER]);
-      checkedSpisorHost(world, ["action", LOADER, C_PROVIDER, "login"]);
+      installed(C_PROVIDER);
+      const signedIn = typedOc(world, ["loader", "action", C_PROVIDER, "login"]);
+      expect(signedIn.status, signedIn.stderr).toBe(0);
       state = world.environment.SPISOR_STATE!;
       project = join(world.base, "project");
       providerFolder = join(world.environment.SPISOR_HOME!, "plugins", C_PROVIDER);
@@ -607,9 +656,9 @@ describe.runIf(ROOT !== undefined).each(OPENCODE_VERSIONS.slice(-1))("opencode-l
     const isServed = async (): Promise<boolean> => (await asked()).stdout.includes(C_SERVED);
     const provider = (): number => layerProcess(state, "c")!;
 
-    /** The process that looks after the provider, by the record a running spisor-host keeps of itself. */
+    /** The process that looks after the provider, by the record the loader's program keeps of itself. */
     function keeper(): number | undefined {
-      return runningOf(readdirSync(join(state, "bundles", "runs", "spisor-host")).map((record) => Number.parseInt(record, 10))).at(0);
+      return runningOf(programProcesses(state, [FRONT_DOOR, C_PROVIDER])).at(0);
     }
 
     /** Has the provider take `milliseconds` for each answer it begins from now on. */
@@ -655,7 +704,7 @@ describe.runIf(ROOT !== undefined).each(OPENCODE_VERSIONS.slice(-1))("opencode-l
     it("answers a running request whole when what looks after it is killed, and only then has another host take over", async () => {
       const accounts = (): string => readFileSync(join(providerFolder, "accounts.json"), "utf8");
       const accountsBefore = accounts();
-      const hostsBefore = runRecords(state);
+      const hostsBefore = frontDoorRecords(state);
       const killed = keeper()!;
       let isAnswered = false;
       answersTake(LONG_ANSWER_MILLISECONDS);
@@ -669,10 +718,10 @@ describe.runIf(ROOT !== undefined).each(OPENCODE_VERSIONS.slice(-1))("opencode-l
 
       expect(other.stdout, other.stderr).toContain(C_SERVED);
       expect(isAnswered).toBe(false);
-      expect(runRecords(state)).toEqual(hostsBefore);
+      expect(frontDoorRecords(state)).toEqual(hostsBefore);
       const { stdout, stderr } = await long;
       expect(stdout, stderr).toContain(C_SERVED);
-      await expect.poll(() => runRecords(state).filter((record) => !hostsBefore.includes(record)), { timeout: REPAIR_BOUND_MILLISECONDS }).toHaveLength(1);
+      await expect.poll(() => frontDoorRecords(state).filter((record) => !hostsBefore.includes(record)), { timeout: REPAIR_BOUND_MILLISECONDS }).toHaveLength(1);
       await expect.poll(isServed, { timeout: REPAIR_BOUND_MILLISECONDS }).toBe(true);
     }, TEST_TIMEOUT_MILLISECONDS);
 
