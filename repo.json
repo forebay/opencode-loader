@@ -1,5 +1,5 @@
 {
-  "format": 3,
+  "format": 4,
   "name": "opencode-loader",
   "homes": [
     {
@@ -23,7 +23,10 @@
     {
       "id": "git:db22cf016187d41a7d0d0849c3f029b4f5151700",
       "at": [
-        "github:1497760831"
+        {
+          "url": "https://github.com/intisy/standards.git",
+          "number": "github:1497760831"
+        }
       ],
       "standards": [
         {
@@ -49,7 +52,10 @@
     {
       "id": "git:9b4c05d5e822c4d21bbbbad98c6733fdfd1d9036",
       "at": [
-        "github:1427561829"
+        {
+          "url": "https://github.com/weivel/typescript.git",
+          "number": "github:1427561829"
+        }
       ],
       "commit": "1ca2c3154b8ba59803ca78b98a093a54f36e7118",
       "path": "siblings/typescript",
@@ -63,7 +69,10 @@
     {
       "id": "git:47990e995ce01f1ae67bc22efb0559e9542ee1f0",
       "at": [
-        "github:1434914426"
+        {
+          "url": "https://github.com/spisor/library.git",
+          "number": "github:1434914426"
+        }
       ],
       "commit": "4efb1931224335e521769518fe0471af9828ea19",
       "path": "siblings/library"
@@ -71,7 +80,10 @@
     {
       "id": "git:f13b30ab5b1c2d06813e323bc9b23ce011134d2e",
       "at": [
-        "github:1434954468"
+        {
+          "url": "https://github.com/forebay/forebay-library.git",
+          "number": "github:1434954468"
+        }
       ],
       "commit": "efa9ab2002bce7f78edf7841e0c5d1aedcec35e3",
       "path": "siblings/forebay-library",
@@ -88,7 +100,10 @@
     {
       "id": "git:3cb05edca3152168308cdedfc59ee2f4bee68c93",
       "at": [
-        "github:1302024860"
+        {
+          "url": "https://github.com/forebay/opencode-proxy.git",
+          "number": "github:1302024860"
+        }
       ],
       "commit": "257c4114591599d29f97a472243987e619cb8af5",
       "path": "siblings/opencode-proxy"
@@ -96,7 +111,10 @@
     {
       "id": "git:b279f7d0560a03a7a2cdc924367c9e4e6e6d1c91",
       "at": [
-        "github:1273458748"
+        {
+          "url": "https://github.com/forebay/provider-stub.git",
+          "number": "github:1273458748"
+        }
       ],
       "commit": "fce632e264d584699daddf7abd25d1ecf26fb8e0",
       "path": "siblings/provider-stub",
@@ -114,7 +132,10 @@
     {
       "id": "git:48f4f179323bba14d0bbde60183da7c9d50acdbb",
       "at": [
-        "github:1455223370"
+        {
+          "url": "https://github.com/weivel/core.git",
+          "number": "github:1455223370"
+        }
       ],
       "commit": "536ddaae53c1aec389356eff300286fc44a5bc5e",
       "path": "siblings/core"
@@ -122,7 +143,10 @@
     {
       "id": "git:d343862b1b1c21340122e4cc3c30793431ffad22",
       "at": [
-        "github:1456093642"
+        {
+          "url": "https://github.com/weivel/standard.git",
+          "number": "github:1456093642"
+        }
       ],
       "commit": "e9596ca1076ae831d24489d1f704d1605b578935",
       "path": "siblings/standard"
@@ -130,7 +154,10 @@
     {
       "id": "git:7a5a7e6514447b1319909a2f20ad10c43ffc3237",
       "at": [
-        "github:1457141747"
+        {
+          "url": "https://github.com/weivel/c.git",
+          "number": "github:1457141747"
+        }
       ],
       "commit": "03b59792cd670b6350d1fadcca2bd850a0476b05",
       "path": "siblings/c"
@@ -138,7 +165,10 @@
     {
       "id": "git:c6dddbd02bad9654ed58cdb0feb360934d105dec",
       "at": [
-        "github:321154"
+        {
+          "url": "https://github.com/libffi/libffi.git",
+          "number": "github:321154"
+        }
       ],
       "commit": "0051b11c99779f8aa9ea912919c8421dea3e7a24",
       "path": "siblings/libffi"
@@ -146,7 +176,10 @@
     {
       "id": "git:f208cfe09b23274fafce2cb15d10451f1bb3b9f8",
       "at": [
-        "github:1472199689"
+        {
+          "url": "https://github.com/naula/naula.git",
+          "number": "github:1472199689"
+        }
       ],
       "commit": "23b176faf1d1c29b516bbb8cf00dacbf18d31baa",
       "path": "siblings/naula"
@@ -154,7 +187,10 @@
     {
       "id": "git:afb130120c6e180eb1c4ab4d014ee5b52d711aca",
       "at": [
-        "github:1485076390"
+        {
+          "url": "https://github.com/intisy/download.git",
+          "number": "github:1485076390"
+        }
       ],
       "commit": "03e6728ab876c569d2f7cfc50c268d11a0747229",
       "path": "siblings/download"
