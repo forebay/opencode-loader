@@ -1,16 +1,7 @@
 {
   "format": 1,
-  "from": "cfdead4f35d3746f5877962604813ffb042908e9542cda94eec1d2d020e1a3a8",
+  "from": "bc7f1cf65483fcc9df4125f0b8c268bf5c8bc4d2fa37564dba370946881d9bec",
   "jobs": {
-    "numbers": {
-      "run": [
-        ["cmake","-DREPOSITORY=.","-P",{"source":".github/actions/released-numbers/check.cmake"}]
-      ],
-      "minutes": 10,
-      "tools": {
-        "cmake": "4.4.4"
-      }
-    },
     "readme": {
       "run": [
         ["node",{"source":".github/actions/generate-readme/generate-readme.ts"},"--offline","--repository","forebay/opencode-loader","--output","README.md"]
@@ -21,6 +12,15 @@
       "minutes": 10,
       "tools": {
         "node": "24.23.0"
+      }
+    },
+    "numbers": {
+      "run": [
+        ["cmake","-DREPOSITORY=.","-P",{"source":".github/actions/released-numbers/check.cmake"}]
+      ],
+      "minutes": 10,
+      "tools": {
+        "cmake": "4.4.4"
       }
     }
   }
